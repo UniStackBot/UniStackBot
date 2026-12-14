@@ -29,7 +29,7 @@ flowchart TD
 | [UniStackBot](https://github.com/UniStackBot/UniStackBot) | 9 | 控制器、内置算法、整机集成、仿真、启动和验收 |
 | [unistackbot_algorithms](https://github.com/UniStackBot/unistackbot_algorithms) | 2 | 运动学与参考求解器，可按需加入 |
 
-[workspace.repos](workspace.repos) 将六仓统一到 `unistackbot_22.04`。完整工作区有 22 个包，核心五仓有 20 个包。主框架目录为 `src/UniStackBot`。已有清单时执行 `vcs import src < workspace.repos && colcon build`，详细步骤见[快速上手](#5-分钟-quickstart)，按仓开发见[多仓指南](docs/guides/multirepo_workspace_guide.md)。
+[workspace.repos](workspace.repos) 使用公开 HTTPS，维护者配置 GitHub SSH 后可改用 [workspace.ssh.repos](workspace.ssh.repos) 并执行 `vcs import src < workspace.ssh.repos`。两份清单将六仓统一到 `unistackbot_22.04`。完整工作区有 22 个包，核心五仓有 20 个包。主框架目录为 `src/UniStackBot`。已有清单时执行 `vcs import src < workspace.repos && colcon build`，详细步骤见[快速上手](#5-分钟-quickstart)，按仓开发见[多仓指南](docs/guides/multirepo_workspace_guide.md)。
 
 ## 环境安装（Ubuntu 22.04 + ROS 2 Humble）
 
@@ -136,7 +136,7 @@ sudo ip link set lo multicast on
 
 ## 5 分钟 Quickstart
 
-安装上面的依赖和 `python3-vcstool`，确保 GitHub SSH 已配置。六仓分支发布后，可在空工作区导入[真实清单](workspace.repos)。已有六个源码目录时跳过下载和导入，直接运行 `colcon build`。
+安装上面的依赖和 `python3-vcstool`，默认使用 HTTPS 匿名读取公开仓库。六仓分支发布后，可在空工作区导入[真实清单](workspace.repos)。已有六个源码目录时跳过下载和导入，直接运行 `colcon build`。
 
 ```bash
 source /opt/ros/humble/setup.bash

@@ -1,25 +1,25 @@
 repositories:
   unistackbot_common:
     type: git
-    url: git@github.com:UniStackBot/unistackbot_common.git
+    url: https://github.com/UniStackBot/unistackbot_common.git
     version: unistackbot_22.04
   unistackbot_interfaces:
     type: git
-    url: git@github.com:UniStackBot/unistackbot_interfaces.git
+    url: https://github.com/UniStackBot/unistackbot_interfaces.git
     version: unistackbot_22.04
   unistackbot_hardware:
     type: git
-    url: git@github.com:UniStackBot/unistackbot_hardware.git
+    url: https://github.com/UniStackBot/unistackbot_hardware.git
     version: unistackbot_22.04
   unistackbot_robots:
     type: git
-    url: git@github.com:UniStackBot/unistackbot_robots.git
+    url: https://github.com/UniStackBot/unistackbot_robots.git
     version: unistackbot_22.04
   UniStackBot:
     type: git
-    url: git@github.com:UniStackBot/UniStackBot.git
+    url: https://github.com/UniStackBot/UniStackBot.git
     version: unistackbot_22.04
   unistackbot_algorithms:
     type: git
-    url: git@github.com:UniStackBot/unistackbot_algorithms.git
+    url: https://github.com/UniStackBot/unistackbot_algorithms.git
     version: unistackbot_22.04

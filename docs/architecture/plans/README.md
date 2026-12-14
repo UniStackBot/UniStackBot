@@ -26,6 +26,7 @@
 | P17 清除内部原型与历史（方案 B） | [Codex P17 任务单](codex_p17_purge_arm7_test_and_history_task.md) | 从工作树移除内部原型模型/配置/测试并同步文档与 9/9 E2E 回归，再在独立裸镜像中彻底重写 `unistackbot_22.04`、`dev` 与 `archive/v0.2-multirobot-dev` 历史抹除原型资产（已通过审核） |
 | P18 Unitree G1 29-DoF 双足人形全栈导入 | [Codex P18 任务单](codex_p18_unitree_g1_humanoid_onboarding_task.md) | 按零改动框架核心原则导入开源双足人形 Unitree G1（29 DoF，BSD-3-Clause），落地 `humanoids/g1/` 与 `config/robots/g1/`，验证 5 域分治 ↔ 29 轴全身热切、急停、黑匣子、`supervisor` 与 MuJoCo 物理闭环（已通过审核） |
 | P19 多仓包解耦、标准插件模板与六前缀物理隔离验收 | [Codex P19 任务单](codex_p19_multirepo_package_decoupling_and_staging_task.md) | 抽离零 ROS `unistackbot_contract` 与轻量 `unistackbot_builtin_plugins`，切断主框架/接口对 KDL 与求解器的耦合，落地外部算法插件标准模板与 `workspace.repos.example`，并通过 6 个隔离安装前缀 + 10/10 E2E 验证 100% 物理拆仓就绪（已通过审核） |
-| P20 本地六仓物理拆分与多仓工作区全栈联调 | [Codex P20 任务单](codex_p20_physical_six_repo_split_task.md) | 将 P19 验通的 22 个纯通用框架包正式拆分落盘至 `/home/work/project/git_project/UniStackBot/src/` 下 6 个独立 Git 仓库（统一分支 `unistackbot_22.04`），配置真实 `workspace.repos`，完成单工作区 `colcon build`、零 ROS 独立构建与 10/10 E2E 全栈验收（待独立审核） |
+| P20 本地六仓物理拆分与多仓工作区全栈联调 | [Codex P20 任务单](codex_p20_physical_six_repo_split_task.md) | 将 P19 验通的 22 个纯通用框架包正式拆分落盘至 `/home/work/project/git_project/UniStackBot/src/` 下 6 个独立 Git 仓库（统一分支 `unistackbot_22.04`），配置真实 `workspace.repos`，完成单工作区 `colcon build`、零 ROS 独立构建与 10/10 E2E 全栈验收（已通过审核） |
+| P21 六仓开源化加固（P0 + P1 + 接口仓扁平化） | [Codex P21 任务单](codex_p21_six_repo_oss_hardening_task.md) | 将 `unistackbot_interfaces` 扁平化为单层 ROS 包、`workspace.repos` 切换匿名 HTTPS 并补 SSH 版、清零 22 个 `package.xml` 的 `TODO`、将 `unistackbot_hardware` 6 包升格为 100% 零 ROS 纯 CMake 并为全部 6 仓补齐 GitHub Actions CI（待独立审核） |
 
-本目录保留 P0–P20 执行任务单；更早历史记录可通过 Git 提交历史追溯。
+本目录保留 P0–P21 执行任务单；更早历史记录可通过 Git 提交历史追溯。

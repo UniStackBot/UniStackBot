@@ -2,12 +2,12 @@
 set -eo pipefail
 source "$(dirname "$0")/lib/host_test_common.sh"
 fixture="$test_dir/fixtures/real_udp_loopback"
-protocol=$(ros2 pkg prefix unistackbot_protocol)
 work=$(mktemp -d /tmp/real-udp-XXXXXX)
 echo "Wire capture: $work/frames"
 cp "$fixture"/*.yaml "$work/"
-g++ -std=c++17 -O2 -I"$protocol/include" "$fixture/board.cpp" -L"$protocol/lib" -lunistackbot_protocol -o "$work/board"
-"$work/board" >"$work/frames" &
+cmake -S "$fixture" -B "$work/build" -DCMAKE_BUILD_TYPE=Release
+cmake --build "$work/build" --target board
+"$work/build/board" >"$work/frames" &
 board_pid=$!
 cleanup_board() {
   kill "$board_pid" 2>/dev/null || true

@@ -4,7 +4,7 @@
   <name>unistackbot_demo</name>
   <version>0.1.0</version>
   <description>UnifiedController command client, joint streaming and external control loop examples.</description>
-  <maintainer email="wangjianfeng@todo.todo">wangjianfeng</maintainer>
+  <maintainer email="maintainers@unistackbot.org">UniStackBot Maintainers</maintainer>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>

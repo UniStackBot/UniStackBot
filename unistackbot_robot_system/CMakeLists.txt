@@ -32,12 +32,15 @@ target_include_directories(${PROJECT_NAME} PUBLIC
 )
 ament_target_dependencies(${PROJECT_NAME}
 	hardware_interface pluginlib rclcpp rclcpp_lifecycle
-	unistackbot_protocol unistackbot_statemachine unistackbot_bus unistackbot_udp_board
 )
-# 工厂注册符号 (老式 ament 包无导出目标: 经 LIBRARIES/LIBRARY_DIRS 变量取路径)
-target_link_libraries(${PROJECT_NAME} unistackbot_common::unistackbot_common ${unistackbot_udp_board_LIBRARIES}
-	unistackbot_serial::unistackbot_serial unistackbot_canfd::unistackbot_canfd yaml-cpp)
-target_link_directories(${PROJECT_NAME} PRIVATE ${unistackbot_udp_board_LIBRARY_DIRS})
+target_link_libraries(${PROJECT_NAME}
+    unistackbot_common::unistackbot_common
+    unistackbot_protocol::unistackbot_protocol
+    unistackbot_statemachine::unistackbot_statemachine
+    unistackbot_bus::unistackbot_bus
+    unistackbot_udp_board::unistackbot_udp_board
+    unistackbot_serial::unistackbot_serial
+    unistackbot_canfd::unistackbot_canfd yaml-cpp)
 
 install(TARGETS ${PROJECT_NAME}
 	EXPORT export_${PROJECT_NAME}

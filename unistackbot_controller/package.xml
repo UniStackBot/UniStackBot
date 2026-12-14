@@ -4,8 +4,8 @@
   <name>unistackbot_controller</name>
   <version>0.1.0</version>
   <description>UnifiedController 统一控制器、独立运行时、末端反馈广播器与插件准入工具。</description>
-  <maintainer email="todo@todo.todo">UniStackBot</maintainer>
-  <license>TODO: Declaration of license</license>
+  <maintainer email="maintainers@unistackbot.org">UniStackBot Maintainers</maintainer>
+  <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
   <depend>unistackbot_common</depend>

@@ -4,8 +4,8 @@
   <name>unistackbot_robot_system</name>
   <version>0.1.0</version>
   <description>RobotSystem: 通用总线 SystemInterface 适配器 (组合根——bus/endpoint 选总线, 节点表=URDF joint 序)</description>
-  <maintainer email="work@todo.todo">work</maintainer>
-  <license>TODO: License declaration</license>
+  <maintainer email="maintainers@unistackbot.org">UniStackBot Maintainers</maintainer>
+  <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
   <depend>unistackbot_common</depend>

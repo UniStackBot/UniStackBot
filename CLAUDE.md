@@ -37,7 +37,7 @@
 
 ### B. 框架、硬件、模型与可选运动学包
 - **契约与算法**：
-  - `unistackbot_interface`：ROS 2 消息 / 服务 / Action 单一事实源；
+  - `unistackbot_interface`：ROS 2 消息 / 服务 / Action 单一事实源，包位于 `unistackbot_interfaces` 仓根目录；
   - `unistackbot_builtin_plugins` 提供 joint_position_adapter 和 external_algorithm_adapter。ControlAlgorithm 的 pluginlib 基包统一使用 unistackbot_contract，保留既有 C++ 命名空间。接口和内置插件禁止依赖运动学仓。
   - `unistackbot_algorithm`：可选运动学 SDK（`IkSolver`、`urdf_fk`、`WholeBodySolver`、`ChassisSolver`）；
   - `unistackbot_algorithm_solvers`：纯通用/开源实现（`analytic_piper`、`analytic_stationlite`、`trac_ik_solver`、`dualarm_dls`、`n_steer`）。
@@ -48,7 +48,7 @@
   - `unistackbot_moveit_config`（历史试点，尚未接入统一宿主）、`unistackbot_demo`（提供 `demo_host_client.py`、`demo_joint_stream.py` 与 `demo_external_algorithm.py`）、`unistackbot_tool`（MCAP 录制 `record_verify.sh` v1.3，自动发现活跃 `UnifiedController` 话题）。
 - **真机总线与硬件抽象（零 ROS 底层 + 单一 ROS 组合根）**：
   - `unistackbot_protocol`、`unistackbot_statemachine`、`unistackbot_bus`（`MasterBase` + 工厂）；
-  - `unistackbot_serial`（RS-485）、`unistackbot_canfd`（SocketCAN）、`unistackbot_udp_board`（聚合板 UDP）；`unistackbot_hardware/ethercat_master/` 保留为设计占位目录；
+  - `unistackbot_serial`（RS-485）、`unistackbot_canfd`（SocketCAN）、`unistackbot_udp_board`（聚合板 UDP）。六个硬件包使用纯 CMake，统一通过 `find_package` 和同名命名空间目标链接。离线夹具也通过 CMake 查找硬件库；
   - `unistackbot_robot_system`：真机唯一碰 ROS 的 `SystemInterface` 组合根，`registerKnownBuses()` 已注册 `serial`、`canfd`、`udp` 三主站。
 - **仿真后端（3 包）**：
   - `unistackbot_sim_control`（`SimControlHardware`：已对齐 `feedback_valid`/`feedback_stamp`、多通道 `pos/vel/eff`、可选 `cmd_delay_cycles`/`state_delay_cycles`、`/sim_control/set_feedback_valid` 失鲜注入与 `motion` 门控）、`unistackbot_mujoco`、`unistackbot_gazebo`。

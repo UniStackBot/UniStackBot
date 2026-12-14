@@ -3,7 +3,7 @@
   <name>external_algorithm_plugin</name>
   <version>0.1.0</version>
   <description>Rate limited joint servo example.</description>
-  <maintainer email="todo@todo.todo">UniStackBot</maintainer>
+  <maintainer email="maintainers@unistackbot.org">UniStackBot Maintainers</maintainer>
   <license>Apache-2.0</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
   <depend>unistackbot_common</depend>

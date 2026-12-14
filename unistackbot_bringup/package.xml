@@ -4,8 +4,8 @@
   <name>unistackbot_bringup</name>
   <version>0.1.0</version>
   <description>顶层启动包，负责拉起 UniStackBot 各功能节点并加载运行参数。</description>
-  <maintainer email="todo@todo.todo">UniStackBot</maintainer>
-  <license>TODO: Declaration of license</license>
+  <maintainer email="maintainers@unistackbot.org">UniStackBot Maintainers</maintainer>
+  <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
   <depend>unistackbot_common</depend>

@@ -16,7 +16,7 @@
 
 ## 用 vcstool 组装
 
-六仓发布后使用[主仓清单](../../workspace.repos)。在空工作区执行下列命令，已装配工作区直接从构建开始。SSH 远端需要配置 GitHub 密钥。
+六仓发布后使用[主仓清单](../../workspace.repos)。在空工作区执行下列命令，已装配工作区直接从构建开始。默认清单使用公开 HTTPS，无需 SSH 密钥。维护者配置 GitHub SSH 后可将下方下载命令中的两个文件名均换为 [workspace.ssh.repos](../../workspace.ssh.repos)，再运行 `vcs import src < workspace.ssh.repos`。两种方式任选一种。
 
 ```bash
 mkdir -p ~/robot_ws/src

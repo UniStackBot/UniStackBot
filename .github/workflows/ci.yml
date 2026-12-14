@@ -1,0 +1,57 @@
+name: CI
+"on":
+  push:
+    branches: [unistackbot_22.04]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-22.04
+    container: ros:humble-ros-base
+    defaults:
+      run:
+        shell: bash
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 2
+      MAKEFLAGS: -j2
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git build-essential python3-colcon-common-extensions ros-humble-ament-lint-auto ros-humble-ament-lint-common python3-vcstool python3-yaml libeigen3-dev libyaml-cpp-dev ros-humble-ros2-control ros-humble-realtime-tools ros-humble-control-msgs ros-humble-interactive-markers ros-humble-ros-gz-interfaces ros-humble-mujoco-ros2-control-msgs ros-humble-xacro
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: src/UniStackBot
+      - name: Check local Markdown links
+        run: |
+          python3 src/UniStackBot/.github/check_links.py
+      - name: Import four companion repositories
+        run: |
+          python3 - <<'PYTHON' > core.repos
+          import yaml
+          with open("src/UniStackBot/workspace.repos") as f:
+              config = yaml.safe_load(f)
+          for skip in ("UniStackBot", "unistackbot_algorithms"):
+              del config["repositories"][skip]
+          print(yaml.safe_dump(config))
+          PYTHON
+          vcs import src < core.repos
+      - name: Build the five core repositories
+        run: |
+          source /opt/ros/humble/setup.bash
+          colcon build --base-paths src --parallel-workers 2 --packages-ignore unistackbot_algorithm unistackbot_algorithm_solvers
+          for pkg in bus protocol statemachine serial canfd udp_board robot_system; do
+            log="log/latest_build/unistackbot_$pkg/stderr.log"
+            test -f "$log"
+            test ! -s "$log"
+          done
+      - name: Test configurations and core contracts
+        run: |
+          source /opt/ros/humble/setup.bash
+          source install/setup.bash
+          python3 -m unittest discover -s src/UniStackBot/unistackbot_bringup/test -v
+          for pkg in robot_system controller sim_control builtin_plugins interface; do
+            ctest --test-dir "build/unistackbot_$pkg" --no-tests=error --output-on-failure -R '^(bus_registry|robot_system_multichannel|unified_controller_bindings|sim_channels|joint_position_adapter|external_algorithm_adapter|interface_contract)$'
+          done

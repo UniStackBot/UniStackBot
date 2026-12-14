@@ -75,7 +75,7 @@ Trigger 请求为空，响应含 success、message。mock 自带上述仿真服�
 
 ## 消息字段
 
-下表中的自定义消息均位于 unistackbot_interface/msg，Header 位于 std_msgs/msg。未填充的 ROS 字段保留其类型默认值，不能用默认零值推断反馈有效、计划完成或故障解除。[消息定义](https://github.com/UniStackBot/unistackbot_interfaces/tree/unistackbot_22.04/unistackbot_interface/msg) · [宿主序列化](../../../unistackbot_controller/unified_controller/unified_controller.cpp)
+下表中的自定义消息均位于 unistackbot_interface/msg，Header 位于 std_msgs/msg。未填充的 ROS 字段保留其类型默认值，不能用默认零值推断反馈有效、计划完成或故障解除。[消息定义](https://github.com/UniStackBot/unistackbot_interfaces/tree/unistackbot_22.04/msg) · [宿主序列化](../../../unistackbot_controller/unified_controller/unified_controller.cpp)
 
 ### Command 与 ControlIdentity
 
@@ -189,11 +189,11 @@ ros2 topic echo /supervisor/alerts --once
 - **BUS** 在 RobotSystem 的硬件描述中加入 `<param name="export_bus_state">true</param>` 后，标准关节状态广播器会在动态接口中发布 `<bus>/bus_state`。默认关闭。数值跟随 [NeutralState](https://github.com/UniStackBot/unistackbot_hardware/blob/unistackbot_22.04/statemachine/include/unistackbot_statemachine/neutral_state.hpp)，依次为 0 Unknown、1 Ready、2 Enabled、3 QuickStop、4 Fault。没有显式总线接口时，若某活跃宿主的非空观测全部无效，增加 `<controller>:bus` 定位并报 10。单个资源失鲜不会将其他有效资源所在的总线判为超时。
 - **整机状态** 有效暂停心跳优先，暂停时发布 PAUSED、各码清零且计数冻结，恢复时重置静默计时起点。尚未收到任何宿主或关节状态时发布 UNKNOWN。其余情况取三域最高严重度，依次为 FAULT、DEGRADED、OK。节点参数 `publish_hz` 默认 50.0，静默按单调时钟计时，消息头使用节点时钟。
 
-[错误码定义](https://github.com/UniStackBot/unistackbot_interfaces/blob/unistackbot_22.04/unistackbot_interface/include/unistackbot_interface/error_codes.hpp) · [整机监控验收](../../../test/e2e/verify_supervisor.sh)
+[错误码定义](https://github.com/UniStackBot/unistackbot_interfaces/blob/unistackbot_22.04/include/unistackbot_interface/error_codes.hpp) · [整机监控验收](../../../test/e2e/verify_supervisor.sh)
 
 ## 服务字段
 
-自定义控制服务位于 unistackbot_interface/srv；最后两项位于 unistackbot_sim_control/srv。[控制服务 IDL](https://github.com/UniStackBot/unistackbot_interfaces/tree/unistackbot_22.04/unistackbot_interface/srv) · [仿真服务 IDL](../../../unistackbot_sim_control/core/srv)
+自定义控制服务位于 unistackbot_interface/srv；最后两项位于 unistackbot_sim_control/srv。[控制服务 IDL](https://github.com/UniStackBot/unistackbot_interfaces/tree/unistackbot_22.04/srv) · [仿真服务 IDL](../../../unistackbot_sim_control/core/srv)
 
 | 服务 | 请求字段 | 应答字段与实现语义 |
 |---|---|---|
@@ -372,6 +372,6 @@ ros2 launch unistackbot_bringup robot.launch.py robot:=r1_pro backend:=mock mode
 
 ## 附录：旧控制链与产品兼容接口
 
-旧控制器已从框架退役。JointCommand、CartesianControl 和 CartesianMotionStatus 仅保留兼容定义。RobotStatus、MotorStatus、CollisionStatus、WrenchStatus、WheelTwist、PlanStatus 和 MotorInhibitPolicy 属于旧链或产品兼容消息。规划 Action 为 JointPlan、CartesianPlan、CartesianPlanOffset。接入统一宿主请使用上文的 Command、ControlState 和计划回执。[消息目录](https://github.com/UniStackBot/unistackbot_interfaces/tree/unistackbot_22.04/unistackbot_interface/msg) · [Action 定义](https://github.com/UniStackBot/unistackbot_interfaces/tree/unistackbot_22.04/unistackbot_interface/action)
+旧控制器已从框架退役。JointCommand、CartesianControl 和 CartesianMotionStatus 仅保留兼容定义。RobotStatus、MotorStatus、CollisionStatus、WrenchStatus、WheelTwist、PlanStatus 和 MotorInhibitPolicy 属于旧链或产品兼容消息。规划 Action 为 JointPlan、CartesianPlan、CartesianPlanOffset。接入统一宿主请使用上文的 Command、ControlState 和计划回执。[消息目录](https://github.com/UniStackBot/unistackbot_interfaces/tree/unistackbot_22.04/msg) · [Action 定义](https://github.com/UniStackBot/unistackbot_interfaces/tree/unistackbot_22.04/action)
 
 mos_compat 的 SDK 服务有 `/sdk/set_control_mode`、`/sdk/emergency_stop`、`/sdk/set_tcp_offset`、`/sdk/lookup_transform`、`/sdk/lookup_current_transform`、`/sdk/transform_pose`、`/sdk/transform_current_pose`、`/sdk/set_motor_inhibit_policy`、`/sdk/get_motor_inhibit_policy`。同前缀下还有 status 和各部位命令话题；这些端点由兼容节点装配，宿主自己的 emergency_stop 按本文的两步恢复流程处理。兼容节点注册（原单仓保留）

@@ -4,8 +4,8 @@
   <name>unistackbot_sim_control</name>
   <version>0.1.0</version>
   <description>统一仿真控制层: 对 ros2_control 提供统一硬件插件接口, 对内按后端分类 (kinematic/...), 预留新仿真平台接入。</description>
-  <maintainer email="todo@todo.todo">UniStackBot</maintainer>
-  <license>TODO: Declaration of license</license>
+  <maintainer email="maintainers@unistackbot.org">UniStackBot Maintainers</maintainer>
+  <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
   <depend>unistackbot_common</depend>

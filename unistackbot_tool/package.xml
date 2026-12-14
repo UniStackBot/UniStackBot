@@ -5,8 +5,8 @@
   <version>0.1.0</version>
   <description>工具程序容器包 (2026-10-10 立): 数据录制规范 v1 的实现工具
     (连续记录器 + 点位资产转换) + 后续工程工具的统一落点。零编译产物, 纯脚本。</description>
-  <maintainer email="todo@todo.todo">UniStackBot</maintainer>
-  <license>TODO: License declaration</license>
+  <maintainer email="maintainers@unistackbot.org">UniStackBot Maintainers</maintainer>
+  <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 
