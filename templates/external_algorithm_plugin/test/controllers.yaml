@@ -1,0 +1,76 @@
+/**:
+  ros__parameters:
+    update_rate: 500
+controller_manager:
+  ros__parameters:
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+    example_controller:
+      type: unistackbot_controller/UnifiedController
+example_controller:
+  ros__parameters:
+    algorithm: example/rate_limited_servo
+    private_config_path: ../config/default_params.yaml
+    dt_s: 0.002
+    command_resources:
+    - joint1
+    - joint2
+    - joint3
+    - joint4
+    - joint5
+    - joint6
+    - gripper
+    observation_bindings:
+      resource:
+      - joint1
+      - joint2
+      - joint3
+      - joint4
+      - joint5
+      - joint6
+      - gripper
+      - joint1
+      - joint2
+      - joint3
+      - joint4
+      - joint5
+      - joint6
+      - gripper
+      kind:
+      - position
+      - position
+      - position
+      - position
+      - position
+      - position
+      - position
+      - velocity
+      - velocity
+      - velocity
+      - velocity
+      - velocity
+      - velocity
+      - velocity
+      unit:
+      - rad
+      - rad
+      - rad
+      - rad
+      - rad
+      - rad
+      - metre
+      - rad_per_s
+      - rad_per_s
+      - rad_per_s
+      - rad_per_s
+      - rad_per_s
+      - rad_per_s
+      - metre_per_s
+    estop_policies:
+    - hold_position
+    - hold_position
+    - hold_position
+    - hold_position
+    - hold_position
+    - hold_position
+    - hold_position

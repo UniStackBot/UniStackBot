@@ -1,0 +1,176 @@
+cmd_timeout_s: 0.25
+joints:
+  left_hip_pitch_joint:
+    min_pos: -2.5307
+    max_pos: 2.8798
+    max_vel: 32.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  left_hip_roll_joint:
+    min_pos: -0.5236
+    max_pos: 2.9671
+    max_vel: 32.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  left_hip_yaw_joint:
+    min_pos: -2.7576
+    max_pos: 2.7576
+    max_vel: 32.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  left_knee_joint:
+    min_pos: -0.087267
+    max_pos: 2.8798
+    max_vel: 20.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  left_ankle_pitch_joint:
+    min_pos: -0.87267
+    max_pos: 0.5236
+    max_vel: 30.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  left_ankle_roll_joint:
+    min_pos: -0.2618
+    max_pos: 0.2618
+    max_vel: 30.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  right_hip_pitch_joint:
+    min_pos: -2.5307
+    max_pos: 2.8798
+    max_vel: 32.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  right_hip_roll_joint:
+    min_pos: -2.9671
+    max_pos: 0.5236
+    max_vel: 32.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  right_hip_yaw_joint:
+    min_pos: -2.7576
+    max_pos: 2.7576
+    max_vel: 32.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  right_knee_joint:
+    min_pos: -0.087267
+    max_pos: 2.8798
+    max_vel: 20.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  right_ankle_pitch_joint:
+    min_pos: -0.87267
+    max_pos: 0.5236
+    max_vel: 30.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  right_ankle_roll_joint:
+    min_pos: -0.2618
+    max_pos: 0.2618
+    max_vel: 30.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  waist_yaw_joint:
+    min_pos: -2.618
+    max_pos: 2.618
+    max_vel: 32.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  waist_roll_joint:
+    min_pos: -0.52
+    max_pos: 0.52
+    max_vel: 30.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  waist_pitch_joint:
+    min_pos: -0.52
+    max_pos: 0.52
+    max_vel: 30.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  left_shoulder_pitch_joint:
+    min_pos: -3.0892
+    max_pos: 2.6704
+    max_vel: 37.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  left_shoulder_roll_joint:
+    min_pos: -1.5882
+    max_pos: 2.2515
+    max_vel: 37.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  left_shoulder_yaw_joint:
+    min_pos: -2.618
+    max_pos: 2.618
+    max_vel: 37.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  left_elbow_joint:
+    min_pos: -1.0472
+    max_pos: 2.0944
+    max_vel: 37.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  left_wrist_roll_joint:
+    min_pos: -1.972222054
+    max_pos: 1.972222054
+    max_vel: 37.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  left_wrist_pitch_joint:
+    min_pos: -1.614429558
+    max_pos: 1.614429558
+    max_vel: 22.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  left_wrist_yaw_joint:
+    min_pos: -1.614429558
+    max_pos: 1.614429558
+    max_vel: 22.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  right_shoulder_pitch_joint:
+    min_pos: -3.0892
+    max_pos: 2.6704
+    max_vel: 37.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  right_shoulder_roll_joint:
+    min_pos: -2.2515
+    max_pos: 1.5882
+    max_vel: 37.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  right_shoulder_yaw_joint:
+    min_pos: -2.618
+    max_pos: 2.618
+    max_vel: 37.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  right_elbow_joint:
+    min_pos: -1.0472
+    max_pos: 2.0944
+    max_vel: 37.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  right_wrist_roll_joint:
+    min_pos: -1.972222054
+    max_pos: 1.972222054
+    max_vel: 37.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  right_wrist_pitch_joint:
+    min_pos: -1.614429558
+    max_pos: 1.614429558
+    max_vel: 22.0
+    max_effort: 0.0
+    max_step_delta: 0.002
+  right_wrist_yaw_joint:
+    min_pos: -1.614429558
+    max_pos: 1.614429558
+    max_vel: 22.0
+    max_effort: 0.0
+    max_step_delta: 0.002

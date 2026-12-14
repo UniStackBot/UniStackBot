@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>unistackbot_builtin_plugins</name>
+  <version>0.1.0</version>
+  <description>Joint position and external reference control adapters.</description>
+  <maintainer email="todo@todo.todo">UniStackBot</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>unistackbot_common</depend>
+  <depend>unistackbot_contract</depend>
+  <depend>pluginlib</depend>
+  <depend>yaml-cpp</depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

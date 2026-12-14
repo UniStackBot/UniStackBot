@@ -1,0 +1,17 @@
+schema: unistackbot.robot/1
+robot: example
+description:
+  sim: package://unistackbot_description/arms/piper/urdf/piper.urdf.xacro
+  real: ''
+controllers_file: controllers.yaml
+modes:
+  single:
+    internal:
+      active:
+      - example_controller
+      inactive: []
+runtime:
+  default_backend: mock
+  update_rate_hz: 500
+  state_publish_rate_hz: 50.0
+  estop_topic: /robot/emergency_stop

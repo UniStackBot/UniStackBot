@@ -1,0 +1,33 @@
+cmake_minimum_required(VERSION 3.16)
+project(unistackbot_builtin_plugins LANGUAGES CXX)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "" FORCE)
+endif()
+find_package(ament_cmake REQUIRED)
+find_package(pluginlib REQUIRED)
+find_package(unistackbot_contract REQUIRED)
+find_package(unistackbot_common REQUIRED)
+find_package(yaml-cpp REQUIRED)
+
+add_library(position_solvers SHARED control_plugins/joint_position_plugins.cpp)
+ament_target_dependencies(position_solvers pluginlib)
+target_link_libraries(position_solvers unistackbot_common::ruckig
+  unistackbot_contract::unistackbot_contract yaml-cpp)
+pluginlib_export_plugin_description_file(unistackbot_contract control_plugins/joint_position_plugins.xml)
+install(TARGETS position_solvers LIBRARY DESTINATION lib)
+install(DIRECTORY control_plugins DESTINATION include FILES_MATCHING PATTERN "*.hpp")
+
+if(BUILD_TESTING)
+  foreach(adapter joint_position_adapter external_algorithm_adapter)
+    add_executable(test_${adapter} control_plugins/test/test_${adapter}.cpp)
+    target_include_directories(test_${adapter} PRIVATE control_plugins)
+    target_compile_options(test_${adapter} PRIVATE -UNDEBUG)
+    target_link_options(test_${adapter} PRIVATE -Wl,--wrap=_Znwm,--wrap=_Znam,--wrap=malloc)
+    target_link_libraries(test_${adapter} PRIVATE unistackbot_contract::unistackbot_contract
+      unistackbot_common::ruckig yaml-cpp)
+  endforeach()
+  add_test(NAME joint_position_adapter COMMAND test_joint_position_adapter)
+  add_test(NAME external_algorithm_adapter COMMAND test_external_algorithm_adapter
+    "${CMAKE_CURRENT_BINARY_DIR}/limits.yaml")
+endif()
+ament_package()

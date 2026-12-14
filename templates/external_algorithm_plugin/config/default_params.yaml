@@ -1,0 +1,36 @@
+joints:
+  joint1:
+    unit: rad
+    min: -2.6179938
+    max: 2.6179938
+    speed: 0.5
+  joint2:
+    unit: rad
+    min: 0.0
+    max: 3.1415926
+    speed: 0.5
+  joint3:
+    unit: rad
+    min: -2.9670597
+    max: 0.0
+    speed: 0.5
+  joint4:
+    unit: rad
+    min: -1.7453292
+    max: 1.7453292
+    speed: 0.5
+  joint5:
+    unit: rad
+    min: -1.2217304
+    max: 1.2217304
+    speed: 0.5
+  joint6:
+    unit: rad
+    min: -2.0943951
+    max: 2.0943951
+    speed: 0.5
+  gripper:
+    unit: metre
+    min: 0.0
+    max: 0.1
+    speed: 0.1
