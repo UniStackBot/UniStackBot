@@ -26,7 +26,7 @@
 | `mode` | single，可选 split。须在机型模式矩阵中定义。 |
 | `execution_mode` | 可选 async_worker 或 inline_rt。省略时沿用各宿主配置，显式传入时覆盖本次全部活跃和待命宿主。 |
 | `algorithm_mode` | internal，可选 external。与 mode 共同选择 active、inactive 及宿主参数。 |
-| `algorithm` | 空时保留配置值；显式值覆盖当前 active 宿主的 pluginlib 名。 |
+| `algorithm` | 空时保留配置值；显式值覆盖当前 active 宿主的算法名，也可传入共享库绝对路径或 `路径::名称`。 |
 | `state_publish_rate_hz` | 空时取配置，宿主缺省 50 Hz。范围 (0, 500]，作用于选中模式的所有宿主。 |
 | `real_description` | 空时取 description.real。real 必须展开出 RobotSystem；仓内清单留空，部署方提供实机描述。 |
 | `use_supervisor` | 可选 true 或 false。显式参数优先于 `runtime.supervisor`，均未指定时关闭。 |

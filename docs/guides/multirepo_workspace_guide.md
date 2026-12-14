@@ -48,6 +48,6 @@ bash src/UniStackBot/test/run_all.sh
 
 ## 业务插件交付
 
-复制模板子目录到仓外，保留原仓父目录的 COLCON_IGNORE。先测纯 C++ 核心，再在 ABI 适配层实现 configure、activate、submit、step 和 deactivate。配置层放置产品参数与宿主测试夹具。旧 include 路径 `unistackbot_algorithm/control/algorithm.hpp` 和 C++ 类型名保持不变。新的 CMake 目标为 `unistackbot_contract::unistackbot_contract`，旧 `find_package(unistackbot_algorithm_contract)` 仍可用。ControlAlgorithm 的 pluginlib 导出和加载都使用 `unistackbot_contract`，IK、底盘和全身求解器保留各自原基类注册。
+复制模板子目录到仓外，保留原仓父目录的 COLCON_IGNORE。先测纯 C++ 核心，再用 AlgorithmBase 的 onInit 和 onStep 适配宿主。配置层放置产品参数与宿主测试夹具。旧 include 路径 `unistackbot_algorithm/control/algorithm.hpp` 和 C++ 类型名保持不变。新的 CMake 目标为 `unistackbot_contract::unistackbot_contract`，旧 `find_package(unistackbot_algorithm_contract)` 仍可用。ControlAlgorithm 通过 AlgorithmBase 和 UNISTACKBOT_EXPORT_ALGORITHM 导出，运行时按名或绝对路径 dlopen 加载，IK、底盘和全身求解器保留各自原基类注册。
 
 交付前用模板的 `test/run_qualify.sh` 调用 `qualify_algorithm_plugin --check-rt-safe`，保存异常输入、生命周期、墙钟和线程 CPU 时间、堆分配计数。要求测量段零分配且最大墙钟耗时小于预算的一半。然后从仓外清单启动 mock，验证跟踪、急停拒收、解除急停后仍保持、recover 后重新跟踪。详见[插件开发指南](writing_control_algorithm_plugin.md)。

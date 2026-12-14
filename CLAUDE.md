@@ -38,7 +38,7 @@
 ### B. 框架、硬件、模型与可选运动学包
 - **契约与算法**：
   - `unistackbot_interface`：ROS 2 消息 / 服务 / Action 单一事实源，包位于 `unistackbot_interfaces` 仓根目录；
-  - `unistackbot_builtin_plugins` 提供 joint_position_adapter 和 external_algorithm_adapter。ControlAlgorithm 的 pluginlib 基包统一使用 unistackbot_contract，保留既有 C++ 命名空间。接口和内置插件禁止依赖运动学仓。
+  - `unistackbot_builtin_plugins` 提供 joint_position_adapter 和 external_algorithm_adapter。ControlAlgorithm 使用纯 C 导出宏与 dlopen，保留 ABI v5。新插件优先继承 AlgorithmBase，算法层禁止引入 pluginlib。控制器自身仍由 controller_interface 注册。内置插件使用纯 CMake，准入工具用 QUALIFY_ONLY 独立构建。跨进程示例复用 unistackbot_demo.RobotClient。接口和内置插件禁止依赖运动学仓。
   - `unistackbot_algorithm`：可选运动学 SDK（`IkSolver`、`urdf_fk`、`WholeBodySolver`、`ChassisSolver`）；
   - `unistackbot_algorithm_solvers`：纯通用/开源实现（`analytic_piper`、`analytic_stationlite`、`trac_ik_solver`、`dualarm_dls`、`n_steer`）。
 - **控制、描述与编排**：

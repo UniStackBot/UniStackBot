@@ -101,7 +101,7 @@ output_epoch 与真实新参考所属命令代次绑定；无新生产不能给�
 
 一个实现能复用就新增模型/私有参数/绑定，差异是数学时才新增ControlAlgorithm实现。配置申报可支持的命令、参考通道、原子资源组、观测依赖与周期，宿主对照装配校验。MOS双臂目前不可拆，frozen_non_commanded_joints=false；严格单臂不支持，不以neutral锁定冒充实测冻结。
 
-算法仓持核心和本仓适配/测试；适配主体放.cpp，头不携带一份inline实现；algorithm_solvers只放pluginlib注册薄壳与安装链接，头/库/主yaml/collision/model同源。原仓可以独立做非ROS外部循环测试，生产仍只有CM委派的同一个计算入口。
+算法仓持核心和本仓适配/测试；适配主体放.cpp，头不携带一份inline实现；进程内算法通过纯 C 描述符导出并由运行时动态加载，头/库/主yaml/collision/model同源。原仓可以独立做非ROS外部循环测试，生产仍只有CM委派的同一个计算入口。
 
 ## 8. 直接验收
 

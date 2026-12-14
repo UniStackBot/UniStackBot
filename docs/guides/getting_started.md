@@ -2,7 +2,7 @@
 
 第一次使用，先在 mock 里让一个关节到位，再替换配置、算法或后端。每次只换一项，便于用同一条命令定位差异。已安装依赖的开发机可先完成前两节。
 
-只开发控制算法时可先复制[三层插件模板](../../templates/external_algorithm_plugin/README.md)。分仓依赖和安装顺序见[多仓指南](multirepo_workspace_guide.md)。
+只开发控制算法时可先复制[AlgorithmBase 插件模板](../../templates/external_algorithm_plugin/README.md)。分仓依赖和安装顺序见[多仓指南](multirepo_workspace_guide.md)。
 
 ## 1. 看懂命令去向并构建
 
@@ -29,17 +29,7 @@ colcon build --base-paths src --build-base /tmp/usb-all/build --install-base /tm
 source /tmp/usb-all/install/setup.bash
 ```
 
-只验证零 ROS 组件时，下面的命令安装 common 并独立编译运行时静态库。应用还需链接自己的插件和依赖。完整离线链接示例见[运行时测试](../../unistackbot_controller/unified_controller/test/run_slot_runtime_test.sh)。
-
-```bash
-out=$(mktemp -d)
-cmake -S src/unistackbot_common/unistackbot_common -B "$out/build" -DCMAKE_INSTALL_PREFIX="$out/prefix"
-cmake --build "$out/build" -j2
-cmake --install "$out/build"
-g++ -std=c++17 -pthread -Isrc/unistackbot_common/unistackbot_contract/include -Isrc/UniStackBot/unistackbot_controller -I"$out/prefix/include" \
-  -c src/UniStackBot/unistackbot_controller/runtime/runtime_context.cpp -o "$out/runtime_context.o"
-ar rcs "$out/libunistackbot_algorithm_runtime.a" "$out/runtime_context.o"
-```
+零 ROS 构建使用 [QUALIFY_ONLY 模式](writing_control_algorithm_plugin.md#编译与发现)。运行时静态库包含加载器，链接时需要系统动态加载库。
 
 ## 2. 从 Piper 开始
 
@@ -131,6 +121,17 @@ ros2 launch unistackbot_bringup robot.launch.py config:="$cfg/robot.yaml" backen
 
 ### 独立进程与模型推理
 
+Piper mock 使用默认内部模式时，以下 [RobotClient](../../unistackbot_demo/README.md) 示例可直接发送命名目标。
+
+```python
+from unistackbot_demo import RobotClient
+with RobotClient("piper_controller") as robot:
+    state = robot.wait_ready(timeout_s=10)
+    print(state.positions)
+    robot.send_positions({"joint1": 0.1})
+```
+
+
 停止上一实例，在 A 中启动外部模式，在 B 中运行示例。
 
 ```bash
@@ -150,7 +151,7 @@ ros2 run unistackbot_demo demo_joint_stream.py --controller piper_external_contr
 
 ### 同进程 C++ 插件
 
-按 [ABI v5 头文件](https://github.com/UniStackBot/unistackbot_common/blob/unistackbot_22.04/unistackbot_contract/include/unistackbot_algorithm/control/algorithm.hpp)实现 configure、activate、submit、step、deactivate 五个纯虚方法。基类还提供默认虚析构。默认 async_worker 隔离计算耗时。只有已证明实时安全且要求同拍输出的插件才选 inline_rt。其默认预算为 0.5 × dt_s，同周期活跃内联宿主总预算不得超过控制周期的一半。
+推荐继承 AlgorithmBase，写 onStep 并用 UNISTACKBOT_EXPORT_ALGORITHM 导出。高级插件也可按 [ABI v5 头文件](https://github.com/UniStackBot/unistackbot_common/blob/unistackbot_22.04/unistackbot_contract/include/unistackbot_algorithm/control/algorithm.hpp)实现 configure、activate、submit、step、deactivate 五个纯虚方法。基类还提供默认虚析构。默认 async_worker 隔离计算耗时。只有已证明实时安全且要求同拍输出的插件才选 inline_rt。其默认预算为 0.5 × dt_s，同周期活跃内联宿主总预算不得超过控制周期的一半。
 
 ```bash
 ros2 run unistackbot_controller qualify_algorithm_plugin \

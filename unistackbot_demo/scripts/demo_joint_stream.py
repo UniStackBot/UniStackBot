@@ -7,7 +7,7 @@ import time
 import rclpy
 import yaml
 from rcl_interfaces.srv import GetParameters
-from demo_host_client import HostClient, InterfaceReference
+from unistackbot_demo import RobotClient
 
 
 def read_bindings(client, args):
@@ -101,10 +101,9 @@ def run(client, args):
             peak_error = max(peak_error, abs(target[i] - actual[i]))
             travel[i] = max(travel[i], (actual[i] - origin[i]) / delta[i])
         if args.cmd_type == 'joint_servo':
-            client.stream(names, target)
+            client.send_positions(dict(zip(names, target)))
         else:
-            client.direct([InterfaceReference(resource=n, channel=0, value=q)
-                           for n, q in zip(names, target)])
+            client.send_refs(pos=dict(zip(names, target)))
         count += 1
         if elapsed >= args.duration:
             break
@@ -147,7 +146,7 @@ def main():
     rclpy.init()
     node = rclpy.create_node('demo_joint_stream')
     try:
-        run(HostClient(node, args.controller), args)
+        run(RobotClient(args.controller, node=node), args)
     except (RuntimeError, ValueError, OSError, KeyError, IndexError) as exc:
         parser.exit(1, f'joint stream failed: {exc}\n')
     finally:

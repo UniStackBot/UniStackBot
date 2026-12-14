@@ -1,5 +1,26 @@
 # UnifiedController 客户端示例
 
+## Python 客户端
+
+先运行 `ros2 launch unistackbot_bringup robot.launch.py robot:=piper backend:=mock`，在另一终端加载工作区后执行以下示例。
+
+```python
+from unistackbot_demo import RobotClient
+with RobotClient("piper_controller") as robot:
+    state = robot.wait_ready(timeout_s=10)
+    print(state.positions)
+    robot.send_positions({"joint1": 0.1})
+```
+
+独立模式使用独立 rclpy 上下文和后台线程。退出 with 或调用 close() 释放资源。共享模式使用 `RobotClient("piper_controller", node=node)`，由调用方管理节点和执行器。同步等待请放在执行器回调之外，避免阻塞服务响应。
+
+- wait_ready 等待控制器锚定、参数绑定和话题连接。get_state 返回最新 RobotState，尚未拿到绑定时返回 None。positions、velocities、efforts 按资源索引，sensors 使用 resource/interface 键。无效行不进入字典。原始消息见 raw。
+- send_positions 发布位置流。只指定部分关节时，用最新有效实测位补齐其他位置。submit_positions 返回服务准入回执。默认 TTL 为 1 秒，使用 ttl_s 指定正秒数。
+- 外部模式连接 piper_external_controller，持续调用 `robot.send_refs(pos={"joint1": 0.1})`。vel、eff 和 feedforward 仅用于已授权通道。也可调用 send_velocities 或 send_efforts。
+- stop 发普通停止。estop(True) 触发急停，estop(False) 只撤除激活态。确认保护条件解除后再调用 recover，并核对 accepted。dump_flight_recorder 使用无参数 Trigger 服务，仅接受默认 manual 原因。
+
+## 命令行
+
 | 程序 | 输入与用途 |
 |---|---|
 | demo_host_client.py | 位置参数为控制器名，适合单次发令、查询状态、停止与恢复 |

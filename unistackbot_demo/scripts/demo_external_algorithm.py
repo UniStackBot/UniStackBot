@@ -5,7 +5,7 @@ import math
 import time
 
 import rclpy
-from demo_host_client import HostClient, InterfaceReference
+from unistackbot_demo import RobotClient
 
 
 def main():
@@ -19,23 +19,21 @@ def main():
     rclpy.init()
     node = rclpy.create_node('external_position_loop')
     try:
-        client = HostClient(node, args.controller)
+        client = RobotClient(args.controller, node=node)
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             rclpy.spin_once(node, timeout_sec=.1)
-            state = client.state
+            state = client.get_state()
             if not state or not state.anchored:
                 continue
-            # Piper binds position first for each resource.
-            row = state.observation_names.index(args.resource)
-            if not state.observation_valid[row] or state.protection_latched:
+            if args.resource not in state.positions or state.protection_latched:
                 raise RuntimeError('invalid position feedback')
-            value = state.observation_values[row]
+            value = state.positions[args.resource]
             error = args.target - value
             if abs(error) < .002:
                 print('PASS external feedback tracked', args.resource, value)
                 return
-            client.direct([InterfaceReference(resource=args.resource, value=value + .5 * error)])
+            client.send_refs(pos={args.resource: value + .5 * error})
         raise TimeoutError('position target')
     finally:
         node.destroy_node()

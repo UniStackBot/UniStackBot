@@ -1,4 +1,0 @@
-<library path="external_algorithm_plugin">
-  <class name="example/rate_limited_servo" type="example::Adapter"
-         base_class_type="unistackbot_algorithm::ControlAlgorithm"/>
-</library>

@@ -200,6 +200,20 @@ ros2 run unistackbot_demo demo_joint_stream.py --controller whole_body_controlle
 
 重启时加 `mode:=split` 分别控制双腿、腰和双臂。切换为 `backend:=mujoco` 使用[固定骨盆台架](https://github.com/UniStackBot/unistackbot_robots/blob/unistackbot_22.04/unistackbot_description/humanoids/g1/README.md)。停止实例后，运行 `bash test/e2e/verify_g1_humanoid.sh` 验证热切、急停和物理跟踪。
 
+### 选择算法接入方式
+
+进程内算法继承 [AlgorithmBase](docs/guides/writing_control_algorithm_plugin.md)，用 `UNISTACKBOT_EXPORT_ALGORITHM` 导出。UnifiedController 按名字或共享库绝对路径加载。内置适配器和准入工具支持零 ROS 独立构建。
+
+跨进程客户端可直接导入 [RobotClient](unistackbot_demo/README.md)。先启动 Piper mock 内部模式，在加载同一工作区的 Python 终端运行。
+
+```python
+from unistackbot_demo import RobotClient
+with RobotClient("piper_controller") as robot:
+    state = robot.wait_ready(timeout_s=10)
+    print(state.positions)
+    robot.send_positions({"joint1": 0.1})
+```
+
 ### 外部算法接入
 
 在第一个终端启动外部宿主，在第二个终端运行闭环示例。示例读取实测位置，连续发送直通参考，跟踪到位后退出。

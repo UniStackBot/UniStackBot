@@ -16,17 +16,23 @@ option(CORE_ONLY "Build only the portable core and its test" OFF)
 if(CORE_ONLY)
   return()
 endif()
-find_package(ament_cmake REQUIRED)
-find_package(pluginlib REQUIRED)
 find_package(yaml-cpp REQUIRED)
-find_package(unistackbot_common REQUIRED)
 find_package(unistackbot_contract 5 REQUIRED)
 
 add_library(${PROJECT_NAME} SHARED adapter/plugin.cpp)
-ament_target_dependencies(${PROJECT_NAME} pluginlib)
-target_link_libraries(${PROJECT_NAME} servo_core yaml-cpp
-  unistackbot_contract::unistackbot_contract unistackbot_common::unistackbot_common)
-pluginlib_export_plugin_description_file(unistackbot_contract adapter/plugin.xml)
-install(TARGETS ${PROJECT_NAME} LIBRARY DESTINATION lib)
+target_link_libraries(${PROJECT_NAME} PRIVATE servo_core yaml-cpp
+  unistackbot_contract::unistackbot_contract)
+install(TARGETS ${PROJECT_NAME} EXPORT ${PROJECT_NAME}Targets LIBRARY DESTINATION lib/unistackbot_plugins)
 install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
-ament_package()
+
+# A standard package config lets colcon expose this prefix to CMake consumers.
+install(EXPORT ${PROJECT_NAME}Targets FILE ${PROJECT_NAME}Config.cmake
+  NAMESPACE ${PROJECT_NAME}:: DESTINATION lib/cmake/${PROJECT_NAME})
+install(FILES package.xml DESTINATION share/${PROJECT_NAME})
+
+if(BUILD_TESTING)
+  add_executable(test_adapter test/test_adapter.cpp)
+  target_compile_options(test_adapter PRIVATE -UNDEBUG)
+  target_link_libraries(test_adapter PRIVATE ${PROJECT_NAME} unistackbot_contract::unistackbot_contract)
+  add_test(NAME servo_adapter COMMAND test_adapter "${CMAKE_CURRENT_SOURCE_DIR}/config/default_params.yaml")
+endif()

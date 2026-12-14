@@ -56,4 +56,4 @@ ros2 service call /example_controller/emergency_stop unistackbot_interface/srv/E
 
 1. [core](core/servo.hpp) 负责有限值、行程判断与速度限制。每拍按实际周期和配置周期中的较小值限制位移，速度单位为 rad/s 或 m/s。
 2. [adapter](adapter/plugin.cpp) 在 configure 期加载[默认参数](config/default_params.yaml)并建立位置观测索引。失鲜后保持，恢复时从实测位置重新锚定。该示例收到完整目标后持续向目标靠近，未实现独立的流式断流看门狗，仅用于仿真。
-3. 修改[注册表](adapter/plugin.xml)、[控制器参数](test/controllers.yaml)、[清单](test/robot.yaml)和[准入脚本](test/run_qualify.sh)，使类名、短名、轴序和限位对应新产品。插件基包用 unistackbot_contract，C++ 基类仍为 unistackbot_algorithm::ControlAlgorithm。
+3. 用 [导出宏](adapter/plugin.cpp) 指定短名，同步更新[控制器参数](test/controllers.yaml)、[机器人清单](test/robot.yaml)与[准入脚本](test/run_qualify.sh)。基类 AlgorithmBase 完成通道绑定、命令路由、启动锚定与停止保护。
