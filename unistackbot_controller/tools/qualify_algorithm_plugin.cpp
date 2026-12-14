@@ -1,8 +1,8 @@
 // Offline ABI v5 qualification. No controller manager, robot or hardware is started.
 #include "unified_controller/binding_types.hpp"
 #include "runtime/runtime_context.hpp"
-#include <ament_index_cpp/get_package_share_directory.hpp>
-#include <pluginlib/class_loader.hpp>
+#include "runtime/plugin_loader.hpp"
+#include <sstream>
 #include <yaml-cpp/yaml.h>
 #include <algorithm>
 #include <cmath>
@@ -92,7 +92,7 @@ struct Options {
 			} else throw std::runtime_error("unknown argument " + arg);
 		}
 		require(!config.empty() && !host.empty() && !plugin.empty(),
-			"required: --plugin NAME --host NAME --config controllers.yaml");
+			"required: --plugin NAME|/path/plugin.so[::NAME] --host NAME --config controllers.yaml");
 	}
 };
 
@@ -115,7 +115,18 @@ struct Fixture {
 			if (path.rfind("package://", 0) == 0) {
 				const auto sep = path.find('/', 10);
 				require(sep != std::string::npos, "invalid package path");
-				return fs::path(ament_index_cpp::get_package_share_directory(path.substr(10, sep-10))) / path.substr(sep+1);
+				const auto relative = path.substr(10);
+                for (auto key : {"CMAKE_PREFIX_PATH", "AMENT_PREFIX_PATH", "COLCON_PREFIX_PATH"}) {
+                    if (const auto *env = std::getenv(key)) {
+                        std::istringstream prefixes(env);
+                        std::string prefix;
+                        while (std::getline(prefixes, prefix, ':')) {
+                            auto file = fs::path(prefix) / "share" / relative;
+                            if (!prefix.empty() && fs::is_regular_file(file)) return file;
+                        }
+                    }
+                }
+                throw std::runtime_error("package file not found: " + path);
 			}
 			return fs::absolute(fs::path(opt.config).parent_path() / path).lexically_normal();
 		};
@@ -427,7 +438,7 @@ public:
 				reverseTarget();
 				require(submit(motion) == AdmissionKind::kAccepted, "stream target rejected");
 			}
-			std::uint64_t start;
+			std::uint64_t start{};
 			tick(&wall[i], &cpu[i], &start);
 			periods[i] = start - prev;
 			prev = start;
@@ -454,9 +465,8 @@ int main(int argc, char ** argv)
 try {
 	Options options(argc, argv);
 	Fixture fixture(options);
-	pluginlib::ClassLoader<ControlAlgorithm> loader("unistackbot_contract", "unistackbot_algorithm::ControlAlgorithm");
 	for (int gate = 1; gate <= 3; ++gate) {
-		auto plugin = loader.createSharedInstance(options.plugin);
+		auto plugin = loadAlgorithm(options.plugin);
 		Probe probe(*plugin, fixture, options);
 		probe.configure(options.rt);
 		if (gate == 1) probe.dirty();

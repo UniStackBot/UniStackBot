@@ -3,20 +3,17 @@ project(unistackbot_builtin_plugins LANGUAGES CXX)
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "" FORCE)
 endif()
-find_package(ament_cmake REQUIRED)
-find_package(pluginlib REQUIRED)
 find_package(unistackbot_contract REQUIRED)
 find_package(unistackbot_common REQUIRED)
 find_package(yaml-cpp REQUIRED)
 
 add_library(position_solvers SHARED control_plugins/joint_position_plugins.cpp)
-ament_target_dependencies(position_solvers pluginlib)
-target_link_libraries(position_solvers unistackbot_common::ruckig
+target_link_libraries(position_solvers PRIVATE unistackbot_common::ruckig
   unistackbot_contract::unistackbot_contract yaml-cpp)
-pluginlib_export_plugin_description_file(unistackbot_contract control_plugins/joint_position_plugins.xml)
-install(TARGETS position_solvers LIBRARY DESTINATION lib)
+install(TARGETS position_solvers EXPORT ${PROJECT_NAME}Targets LIBRARY DESTINATION lib/unistackbot_plugins)
 install(DIRECTORY control_plugins DESTINATION include FILES_MATCHING PATTERN "*.hpp")
 
+include(CTest)
 if(BUILD_TESTING)
   foreach(adapter joint_position_adapter external_algorithm_adapter)
     add_executable(test_${adapter} control_plugins/test/test_${adapter}.cpp)
@@ -30,4 +27,8 @@ if(BUILD_TESTING)
   add_test(NAME external_algorithm_adapter COMMAND test_external_algorithm_adapter
     "${CMAKE_CURRENT_BINARY_DIR}/limits.yaml")
 endif()
-ament_package()
+
+# A standard package config lets colcon expose this prefix to CMake consumers.
+install(EXPORT ${PROJECT_NAME}Targets FILE ${PROJECT_NAME}Config.cmake
+  NAMESPACE ${PROJECT_NAME}:: DESTINATION lib/cmake/${PROJECT_NAME})
+install(FILES package.xml DESTINATION share/${PROJECT_NAME})

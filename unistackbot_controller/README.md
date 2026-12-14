@@ -4,7 +4,7 @@
 
 控制器始终导出 UnifiedController。检测到 unistackbot_algorithm 的 FK 库时额外导出 EeStateBroadcaster，开启 BUILD_DEBUG_TOOLS 后也会编译 fk_tool。缺少该库时这两项自动跳过。
 
-ControlAlgorithm 插件用 unistackbot_contract 注册，C++ 类仍为 `unistackbot_algorithm::ControlAlgorithm`。本包负责提供纯 CMake 契约在 pluginlib 中的基包标记。内置适配器由 unistackbot_builtin_plugins 提供。见[多仓指南](../docs/guides/multirepo_workspace_guide.md)。
+ControlAlgorithm 插件用 unistackbot_contract 注册，C++ 类仍为 `unistackbot_algorithm::ControlAlgorithm`。运行时使用 dlopen 和成对的创建、销毁函数。使用 `-DQUALIFY_ONLY=ON` 可在无 ROS 环境构建准入工具。见 [AlgorithmBase 接入指南](../docs/guides/writing_control_algorithm_plugin.md)。内置适配器由 unistackbot_builtin_plugins 提供。见[多仓指南](../docs/guides/multirepo_workspace_guide.md)。
 
 | 类型 | 用途 |
 |---|---|

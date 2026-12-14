@@ -12,6 +12,35 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 
 find_package(unistackbot_common REQUIRED)
+find_package(unistackbot_contract REQUIRED)
+# The core consumes only the standalone contract and common headers.
+find_package(Threads REQUIRED)
+add_library(unistackbot_algorithm_runtime STATIC runtime/runtime_context.cpp runtime/plugin_loader.cpp)
+set_target_properties(unistackbot_algorithm_runtime PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(unistackbot_algorithm_runtime PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+  $<INSTALL_INTERFACE:include/unistackbot_controller>)
+target_link_libraries(unistackbot_algorithm_runtime PUBLIC
+  unistackbot_common::unistackbot_common unistackbot_contract::unistackbot_contract Threads::Threads ${CMAKE_DL_LIBS})
+install(TARGETS unistackbot_algorithm_runtime EXPORT unistackbot_algorithm_runtimeTargets
+  ARCHIVE DESTINATION lib)
+install(EXPORT unistackbot_algorithm_runtimeTargets NAMESPACE unistackbot_controller::
+  DESTINATION lib/cmake/unistackbot_algorithm_runtime)
+install(FILES cmake/unistackbot_algorithm_runtimeConfig.cmake
+  DESTINATION lib/cmake/unistackbot_algorithm_runtime)
+install(FILES runtime/runtime_context.hpp runtime/slot_arena.hpp runtime/plugin_loader.hpp
+  DESTINATION include/unistackbot_controller/runtime)
+
+find_package(yaml-cpp REQUIRED)
+add_executable(qualify_algorithm_plugin tools/qualify_algorithm_plugin.cpp)
+target_compile_features(qualify_algorithm_plugin PRIVATE cxx_std_17)
+target_link_libraries(qualify_algorithm_plugin unistackbot_algorithm_runtime yaml-cpp)
+install(TARGETS qualify_algorithm_plugin DESTINATION lib/${PROJECT_NAME})
+
+option(QUALIFY_ONLY "Build the standalone runtime and qualification tool without ROS" OFF)
+if(QUALIFY_ONLY)
+  return()
+endif()
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(std_msgs REQUIRED)
@@ -19,16 +48,9 @@ find_package(std_srvs REQUIRED)
 find_package(controller_interface REQUIRED)
 find_package(realtime_tools REQUIRED)
 find_package(pluginlib REQUIRED)
-find_package(ament_index_cpp REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(unistackbot_interface REQUIRED)
-find_package(unistackbot_contract REQUIRED)
 find_package(unistackbot_algorithm QUIET)
-# Pure CMake packages have no AMENT_PREFIX_PATH hook. Register the base
-# marker here so both loaders work in an isolated colcon installation.
-ament_index_register_resource("packages" PACKAGE_NAME unistackbot_contract)
-
-# The package group orders co-located providers without requiring any.
 if(TARGET unistackbot_algorithm::unistackbot_algorithm)
   # Read-only end-effector pose from the algorithm package's FK library.
   add_library(ee_state_broadcaster SHARED
@@ -52,34 +74,8 @@ else()
   message(STATUS "FK provider absent, skipping ee_state_broadcaster and fk_tool")
 endif()
 
-# The core consumes only the standalone contract and common headers.
-find_package(Threads REQUIRED)
-add_library(unistackbot_algorithm_runtime STATIC runtime/runtime_context.cpp)
-set_target_properties(unistackbot_algorithm_runtime PROPERTIES POSITION_INDEPENDENT_CODE ON)
-target_include_directories(unistackbot_algorithm_runtime PUBLIC
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
-  $<INSTALL_INTERFACE:include/unistackbot_controller>)
-target_link_libraries(unistackbot_algorithm_runtime PUBLIC
-  unistackbot_common::unistackbot_common unistackbot_contract::unistackbot_contract Threads::Threads)
-install(TARGETS unistackbot_algorithm_runtime EXPORT unistackbot_algorithm_runtimeTargets
-  ARCHIVE DESTINATION lib)
-install(EXPORT unistackbot_algorithm_runtimeTargets NAMESPACE unistackbot_controller::
-  DESTINATION lib/cmake/unistackbot_algorithm_runtime)
-install(FILES cmake/unistackbot_algorithm_runtimeConfig.cmake
-  DESTINATION lib/cmake/unistackbot_algorithm_runtime)
-install(FILES runtime/runtime_context.hpp runtime/slot_arena.hpp
-  DESTINATION include/unistackbot_controller/runtime)
-
-find_package(yaml-cpp REQUIRED)
-add_executable(qualify_algorithm_plugin tools/qualify_algorithm_plugin.cpp)
-target_compile_features(qualify_algorithm_plugin PRIVATE cxx_std_17)
-target_link_libraries(qualify_algorithm_plugin unistackbot_algorithm_runtime yaml-cpp)
-ament_target_dependencies(qualify_algorithm_plugin pluginlib ament_index_cpp)
-install(TARGETS qualify_algorithm_plugin DESTINATION lib/${PROJECT_NAME})
-
 add_library(unified_controller SHARED
   unified_controller/unified_controller.cpp
-  runtime/plugin_loader.cpp
 )
 target_compile_features(unified_controller PUBLIC cxx_std_17)
 target_link_libraries(unified_controller unistackbot_algorithm_runtime unistackbot_common::unistackbot_common)

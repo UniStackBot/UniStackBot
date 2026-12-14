@@ -283,5 +283,5 @@ int main(int argc, char ** argv)
 	for (auto mode : {"unknown", "strict", "derived_from_host_clock"}) exercise(mode);
 	exercise("strict", true);
 	rclcpp::shutdown();
-	std::puts("PASS UnifiedController pluginlib, shuffled pos/vel/eff loans, IMU, strict/derived health and invalid-channel rejection");
+	std::puts("PASS UnifiedController dlopen, shuffled pos/vel/eff loans, IMU, strict/derived health and invalid-channel rejection");
 }

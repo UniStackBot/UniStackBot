@@ -1,6 +1,6 @@
 #include <chrono>
 #include <cstring>
-#include "pluginlib/class_list_macros.hpp"
+#include "unistackbot_contract/plugin_export.hpp"
 #include "unistackbot_algorithm/control/algorithm.hpp"
 
 namespace host_test
@@ -72,4 +72,4 @@ public:
 	DeactivateResult deactivate(const DeactivateRequest &) override { return {Status::kOk, {}, true, true}; }
 };
 }
-PLUGINLIB_EXPORT_CLASS(host_test::Probe, unistackbot_algorithm::ControlAlgorithm)
+UNISTACKBOT_EXPORT_ALGORITHM(host_test::Probe, "host_probe")

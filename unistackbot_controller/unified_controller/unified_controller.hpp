@@ -9,7 +9,7 @@
  *
  * 参数映射见 docs/architecture/interfaces/external_ros_api.md。
  *   参数键 = B launch 交付格式 (d3_b_debug.launch.py build_host_params 同源):
- *   algorithm            → pluginlib 名 (arm_controller_adapter | joint_position_adapter | …)
+ *   algorithm            → 插件名或绝对路径 (arm_controller_adapter | joint_position_adapter | …)
  *   model_path / private_config_path / dt_s → AlgorithmConfig 同名字段
  *   command_resources[]  → AlgorithmConfig.command_resources (认领序)
  *   end_frames[]         → AlgorithmConfig.end_effectors (双臂适配要求恰 2 = vendor 控制帧)

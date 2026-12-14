@@ -95,7 +95,7 @@ controller_interface::CallbackReturn UnifiedController::on_init()
 	get_str("algorithm", algorithm_name_, "");
 	if (algorithm_name_.empty())
 	{
-		RCLCPP_ERROR(node->get_logger(), "unified_controller: 缺 algorithm 参数 (pluginlib 名)");
+		RCLCPP_ERROR(node->get_logger(), "unified_controller: 缺 algorithm 参数 (插件名或绝对路径)");
 		return controller_interface::CallbackReturn::ERROR;
 	}
 	// model_path 可选 (joint_position_adapter 类插件仅用 private_config_path;
