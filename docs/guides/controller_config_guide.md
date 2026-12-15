@@ -6,8 +6,8 @@
 
 |维护方与文件|负责|不应写入|
 |---|---|---|
-|机器人团队，[机型清单](https://github.com/UniStackBot/unistackbot_robots/tree/unistackbot_22.04/unistackbot_description/robots) 下的 `<robot>/robot.yaml`|描述入口、资源、控制器、模式、预设引用|重复的 URDF 限位、现场地址|
-|驱动团队，[总线模板](https://github.com/UniStackBot/unistackbot_hardware/tree/unistackbot_22.04/bus/config/templates)；产品团队，`hardware/<profile>.yaml`|真实总线、单机差异、全后端软限位|控制器拓扑、未实现的标定字段|
+|机器人团队，`unistackbot_robots` 的[机型清单](https://github.com/UniStackBot/unistackbot_robots/tree/unistackbot_22.04/unistackbot_description/robots) 下的 `<robot>/robot.yaml`|描述入口、资源、控制器、模式、预设引用|重复的 URDF 限位、现场地址|
+|驱动团队，[机型硬件预设](https://github.com/UniStackBot/unistackbot_hardware/tree/unistackbot_22.04/bus/config/robots) 下的 `unistackbot_hardware/bus/config/robots/<robot>/<profile>.yaml`|总线、robot_system、单机差异、全后端软限位|控制器拓扑、未实现的标定字段|
 |算法作者，[算法预设](../../unistackbot_builtin_plugins/config) 或插件包自己的 config 目录|插件名、注入策略、私有参数|总线和控制频率|
 |框架团队，[运行预设](../../unistackbot_bringup/config/runtime)|频率、执行方式、监控、记录|机型名称、关节列表|
 |部署人员，仓外 `overlay.yaml`|台架或现场差量|复制整份机型清单、改写 schema|
@@ -39,22 +39,39 @@
 |controllers.*.algorithm_config|预设文件路径，默认继承|优先于 by_controller 和 default|算法加载器|
 |modes.*.active|字符串[]，必填|非空，活动控制器不得重复认领资源，其余自动待命|controller_manager spawner|
 |modes.*.by_algorithm.*|字符串[]，默认沿用 active|按算法方案切换活跃集，见 Piper|spawner|
-|profiles.runtime / hardware|字符串，各为 default|短名对应 runtime/ 或机型 hardware/ 下同名 YAML，也可给路径|编译器|
+|profiles.runtime|字符串，默认 default|短名对应 runtime/ 下同名 YAML，也可给路径|编译器|
+|profiles.hardware|字符串，可省略|按 robot 字段和短名查找机型硬件预设，也可给路径。显式指定必须存在|编译器|
 |profiles.algorithms.*|文件路径或字典，必填|按 `algorithm_profile` 选择，缺省用 `algorithm_mode` 的 internal 或 external|算法加载器|
 |profiles.algorithms.*.default / by_controller.*|路径 / 控制器到路径的映射|混用时按控制器优先，其余用 default，见 R1 Pro|算法加载器|
 |runtime|字典，默认空|覆盖运行预设，字段见下表|编译器及各节点|
 
 ## unistackbot.hardware/1
 
+`hardware_profile:=` 优先于清单的 `profiles.hardware`。解析使用清单的 `robot` 名称。
+
+1. 路径或 `package://` URI 直接加载，找不到即拒启。含斜杠或以 `.yaml` 结尾的值视为路径。
+2. 短名如 `default` 优先查 `package://unistackbot_bus/config/robots/<robot>/<profile>.yaml`，其次查清单同目录下的 `hardware/<profile>.yaml`。显式短名两处都缺失时，错误会列出两个候选位置。
+3. 若清单未写、留空或为 null，且 CLI 未指定，按上述顺序尝试 default。两处均不存在时从空硬件配置开始，仍合并 `overlay.hardware`。已找到的文件若语法错误、版本不符或继承失败，直接报错。
+
+在 Piper 的 default.yaml 旁添加 serial.yaml 并重新安装后，可用 `hardware_profile:=serial` 选择。示例保留原有软限位。
+
+```yaml
+schema: unistackbot.hardware/1
+extends: package://unistackbot_bus/config/robots/piper/default.yaml
+bus:
+  type: serial
+  endpoint: /dev/ttyUSB0
+```
+
 |路径|类型与默认值|校验和用途|消费者|
 |---|---|---|---|
-|schema / extends|固定版本必填 / 可选路径|例如 `package://unistackbot_bus/config/templates/udp_board.yaml`|编译器|
+|schema / extends|固定版本必填 / 可选路径|例如 `package://unistackbot_bus/config/robots/piper/default.yaml`|编译器|
 |limits.*.min / max|数值，URDF lower / upper|非连续关节缺值必须补齐，min < max，默认只收紧|内置插件|
 |limits.*.max_velocity|正数，URDF velocity|缺失、无效且未补齐则拒启，有效硬限速不得放宽|内置插件|
 |limits.*.max_effort|非负数，URDF effort 或 0|effort 通道使用，其他通道注入 0|外部适配器|
 |limits.*.max_step_delta|正数，继承算法预设|按关节覆盖单拍步长|外部适配器|
 |allow_exceed_urdf / limits.*.allow_exceed_urdf|布尔，false，逐轴优先|显式 true 允许超出硬范围，仍须有限且上下界有序。部署前须复核机械约束|编译器|
-|bus.type / endpoint|字符串，未设置保留模型|对应 bus 工厂键 canfd、serial、udp 及驱动端点，模板地址必须按现场替换|RobotSystem|
+|bus.type / endpoint|字符串，未设置保留模型|对应 bus 工厂键 canfd、serial、udp 及驱动端点，示例地址必须按现场替换|RobotSystem|
 |robot_system.export_bus_state|布尔，未设置保留模型，驱动默认 false|写入硬件同名参数|RobotSystem|
 |robot_system.disabled_hold_policy|字符串，未设置沿用驱动|hold_position 或 stop，填入尚未声明 disabled_policy 的关节。与控制器急停策略独立|总线装配器|
 |xacro_args.*|标量字典，空|实机模型声明的 xacro 参数，控制后端选择由启动器保留|xacro|
@@ -104,9 +121,11 @@
 ```bash
 mkdir -p robots
 cp -r "$(ros2 pkg prefix --share unistackbot_description)/robots/piper" robots/lab_arm
-sed -i 's/^robot: piper$/robot: lab_arm/' robots/lab_arm/robot.yaml
+sed -i -e 's/^robot: piper$/robot: lab_arm/' -e '/^  hardware: default$/d' robots/lab_arm/robot.yaml
 ros2 run unistackbot_bringup dump_robot_config.py --config "$PWD/robots/lab_arm/robot.yaml"
 ```
+
+新机型暂未配置硬件，因此示例删去显式短名。需要单机差量时，可在硬件仓新增 `bus/config/robots/lab_arm/default.yaml`，也可在仓外清单旁添加 `hardware/custom.yaml` 并用 `hardware_profile:=custom` 选择。
 
 在 `ament_package()` 前加入以下两行，重新构建并加载工作区后用 `robot:=lab_arm` 启动。
 

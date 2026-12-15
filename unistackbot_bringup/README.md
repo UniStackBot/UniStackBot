@@ -22,7 +22,7 @@ ros2 launch unistackbot_bringup robot.launch.py robot:=g1 backend:=mock mode:=sp
 
 控制器统一注册为 `unistackbot_controller/UnifiedController`。实例名决定 `/<controller>/command` 与 `/<controller>/state` 前缀。用 `ros2 control list_controllers` 核对实际激活项。
 
-由 `unistackbot_robots` 资源索引发现 robot/2 清单。机型仓管理模型和硬件差量，主仓只维护[运行预设](config/runtime)和[内置算法预设](../unistackbot_builtin_plugins/config)。使用 `ros2 run unistackbot_bringup dump_robot_config.py --robot g1 --mode split` 核验生成结果。`runtime_profile`、`hardware_profile`、`algorithm_profile` 和 `overlay` 的优先级见[配置手册](../docs/guides/controller_config_guide.md)。
+由 `unistackbot_robots` 资源索引发现 robot/2 清单。模型仓管理模型和拓扑，硬件仓提供逐机型总线与软限位，主仓只维护[运行预设](config/runtime)和[内置算法预设](../unistackbot_builtin_plugins/config)。使用 `ros2 run unistackbot_bringup dump_robot_config.py --robot g1 --mode split` 核验生成结果。`runtime_profile`、`hardware_profile`、`algorithm_profile` 和 `overlay` 的优先级见[配置手册](../docs/guides/controller_config_guide.md)。
 
 仓外产品可传入 `config:=/path/to/robot.yaml`。启动前由 [robot_config.py](unistackbot_bringup/robot_config.py) 合并并校验配置。命令行优先于清单，清单优先于控制器文件。使用 `backend:=real` 时须提供适配 RobotSystem 的机型描述。详见[接口与配置手册](../docs/architecture/interfaces/external_ros_api.md)和[后端验证指南](../docs/guides/sim2real_backend_guide.md)。
 

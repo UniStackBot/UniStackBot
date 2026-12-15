@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 
 import yaml
 
+PIPER_HARDWARE = 'package://unistackbot_bus/config/robots/piper/default.yaml'
 BRINGUP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BRINGUP))
 from unistackbot_bringup.robot_config import discover_robots, load_robot, resolve_file
@@ -286,8 +287,11 @@ class RobotConfigTest(unittest.TestCase):
             with patch.dict(os.environ, {env: str(self.root)}, clear=True):
                 self.assertEqual(resolve_file('package://test_package/preset.yaml', self.root, missing), fake)
         with patch.dict(os.environ, {}, clear=True):
-            path = resolve_file('package://unistackbot_bus/config/templates/canfd.yaml', self.root, missing)
-            self.assertEqual(yaml.safe_load(path.read_text())['bus']['type'], 'canfd')
+            path = resolve_file(PIPER_HARDWARE, self.root, missing)
+            profile = yaml.safe_load(path.read_text())
+            self.assertEqual(profile['bus'], dict(type='canfd', endpoint='can0'))
+            self.assertEqual(profile['robot_system'], dict(export_bus_state=False,
+                                                           disabled_hold_policy='hold_position'))
         with self.assertRaises(ValueError):
             resolve_file('package://bad/../config', self.root, missing)
 
@@ -341,16 +345,84 @@ class RobotConfigTest(unittest.TestCase):
         self.assertEqual(cfg.private_configs['whole_body_controller'], {'gain': 4})
         self.assertIn(str(profile), cfg.loaded_files)
 
-    def test_real_template(self):
+    def test_real_hardware_profile(self):
         hw = self.root / 'hardware.yaml'
-        hw.write_text('schema: unistackbot.hardware/1\nextends: package://unistackbot_bus/config/templates/serial.yaml')
+        hw.write_text(f'schema: unistackbot.hardware/1\nextends: {PIPER_HARDWARE}\n'
+                      'bus:\n  type: serial\n  endpoint: /dev/ttyUSB0\n')
         xml = load_robot(self.share, robot='piper').urdf_xml.replace(
             'unistackbot_sim_control/SimControlHardware', 'unistackbot_robot_system/RobotSystem')
-        cfg = load_robot(self.share, robot='piper', backend='real', real_description=str(self.root/'arm.urdf'),
-                         hardware_profile=str(hw), urdf_xml=xml)
-        control = ET.fromstring(cfg.urdf_xml).find('ros2_control')
-        self.assertEqual(control.findtext("hardware/param[@name='bus']"), 'serial')
-        self.assertEqual(control.findtext("joint/param[@name='disabled_policy']"), 'hold_position')
+        for profile, bus, endpoint in [(PIPER_HARDWARE, 'canfd', 'can0'), (str(hw), 'serial', '/dev/ttyUSB0')]:
+            with self.subTest(profile=profile):
+                cfg = load_robot(self.share, robot='piper', backend='real', real_description=str(self.root/'arm.urdf'),
+                                 hardware_profile=profile, urdf_xml=xml)
+                control = ET.fromstring(cfg.urdf_xml).find('ros2_control')
+                self.assertEqual(control.findtext("hardware/param[@name='bus']"), bus)
+                self.assertEqual(control.findtext("hardware/param[@name='endpoint']"), endpoint)
+                self.assertEqual(control.findtext("hardware/param[@name='export_bus_state']"), 'false')
+                self.assertEqual(control.findtext("joint/param[@name='disabled_policy']"), 'hold_position')
+
+    def test_builtin_hardware_sources(self):
+        for name in ('piper', 'stationlite', 'r1_pro', 'g1'):
+            with self.subTest(robot=name):
+                cfg = load_robot(self.share, robot=name)
+                uri = f'package://unistackbot_bus/config/robots/{name}/default.yaml'
+                self.assertIn(str(resolve_file(uri, self.root, self.share)), cfg.loaded_files)
+                self.assertFalse((discover_robots(self.share)[name].parent / 'hardware').exists())
+                self.assertIsNone(ET.fromstring(cfg.urdf_xml).find("ros2_control/hardware/param[@name='bus']"))
+
+    def custom_manifest(self):
+        self.spec = yaml.safe_load(discover_robots(self.share)['piper'].read_text())
+        self.spec['robot'] = 'lab_arm'
+        del self.spec['profiles']['hardware']
+
+    def test_optional_hardware(self):
+        self.custom_manifest()
+        site = self.site(hardware={'limits': {'joint1': {'max_velocity': 0.8}}})
+        for profiles in ({}, {'hardware': None}, {'hardware': ''}):
+            self.spec['profiles'].update(profiles)
+            cfg = self.external(overlay=site)
+            self.assertEqual(cfg.limits['joint1']['max_velocity'], 0.8)
+            self.assertFalse(any('/hardware/' in f for f in cfg.loaded_files))
+
+    def test_local_hardware_and_precedence(self):
+        self.custom_manifest()
+        directory = self.root / 'hardware'
+        directory.mkdir()
+        for name, speed in [('custom', 0.4), ('default', 1.0)]:
+            (directory / f'{name}.yaml').write_text(
+                f'schema: unistackbot.hardware/1\nlimits:\n  joint1:\n    max_velocity: {speed}\n')
+        self.assertEqual(self.external().limits['joint1']['max_velocity'], 1.0)
+        self.spec['profiles']['hardware'] = 'custom'
+        cfg = self.external()
+        self.assertEqual(cfg.limits['joint1']['max_velocity'], 0.4)
+        self.assertIn(str(directory/'custom.yaml'), cfg.loaded_files)
+        self.spec['robot'] = 'piper'
+        cfg = self.external(hardware_profile='default')
+        self.assertIn(str(resolve_file(PIPER_HARDWARE, self.root, self.share)), cfg.loaded_files)
+        self.assertNotIn(str(directory/'default.yaml'), cfg.loaded_files)
+        self.assertEqual(self.external(hardware_profile='hardware/default.yaml').limits['joint1']['max_velocity'], 1.0)
+
+    def test_missing_hardware(self):
+        self.custom_manifest()
+        for name in ('default', 'nonexistent'):
+            with self.assertRaises(ValueError) as error:
+                self.external(hardware_profile=name)
+            self.assertIn(f'package://unistackbot_bus/config/robots/lab_arm/{name}.yaml', str(error.exception))
+            self.assertIn(str(self.root/'hardware'/f'{name}.yaml'), str(error.exception))
+        self.spec['profiles']['hardware'] = 'default'
+        with self.assertRaisesRegex(ValueError, 'default.yaml'):
+            self.external()
+        for path in ('missing.yaml', 'package://unistackbot_bus/missing.yaml'):
+            with self.assertRaisesRegex(ValueError, 'missing.yaml'):
+                self.external(hardware_profile=path)
+
+    def test_broken_default_is_not_optional(self):
+        self.custom_manifest()
+        directory = self.root / 'hardware'
+        directory.mkdir()
+        (directory / 'default.yaml').write_text('schema: unistackbot.hardware/1\nextends: missing.yaml')
+        with self.assertRaisesRegex(ValueError, 'missing.yaml'):
+            self.external()
 
     def test_dump(self):
         result = subprocess.check_output([sys.executable, str(BRINGUP / 'scripts/dump_robot_config.py'),

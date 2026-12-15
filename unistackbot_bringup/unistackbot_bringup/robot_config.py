@@ -55,6 +55,32 @@ def validate_execution(params):
             raise ValueError(f'{key} must be an integer in [{low}, {high}]')
 
 
+def load_hardware(sources, directory, name, profile):
+    """Only a missing implicit default is optional. Never suppress a profile error."""
+    optional = profile in (None, '')
+    if optional:
+        profile = 'default'
+    if not isinstance(profile, str):
+        raise ValueError('hardware profile must be a name or a file path')
+    if '/' in profile or profile.endswith('.yaml'):
+        return sources.profile(profile, directory, 'hardware')
+    if name in ('.', '..') or '/' in name:
+        raise ValueError(f'invalid robot name for hardware lookup: {name}')
+
+    uri = f'package://unistackbot_bus/config/robots/{name}/{profile}.yaml'
+    local = directory / 'hardware' / f'{profile}.yaml'
+    try:
+        path = resolve_file(uri, directory, sources.share)
+    except ValueError:
+        if local.is_file():
+            path = local
+        elif optional:
+            return {}
+        else:
+            raise ValueError(f'hardware profile {profile!r} not found; tried {uri} and {local}') from None
+    return sources.profile(str(path), directory, 'hardware')
+
+
 def load_robot(share, *, robot='', config='', backend='', mode='', algorithm_mode='internal',
                algorithm='', state_publish_rate_hz='', real_description='', use_supervisor='',
                execution_mode='', runtime_profile='', hardware_profile='', algorithm_profile='',
@@ -114,10 +140,8 @@ def load_robot(share, *, robot='', config='', backend='', mode='', algorithm_mod
         sources.files.remove(str(path))
         sources.record(path)
         profiles_by_host = algorithms(sources, directory, spec, choice, algo_patch)
-        hardware = hardware_profile or profiles.get('hardware', 'default')
-        if '/' not in hardware and not hardware.endswith('.yaml'):
-            hardware = f'hardware/{hardware}.yaml'
-        hw = merge(sources.profile(hardware, directory, 'hardware'), hw_patch)
+        hardware = hardware_profile or profiles.get('hardware')
+        hw = merge(load_hardware(sources, directory, name, hardware), hw_patch)
         if set(hw) - {'limits', 'allow_exceed_urdf', 'robot_system', 'bus', 'xacro_args'}:
             raise ValueError('unknown hardware parameter')
     else:

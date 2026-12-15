@@ -28,7 +28,7 @@ python3 unistackbot_tool/scripts/robot_dissect.py "$cfg/robot.urdf"
 
 1. 在 robot.yaml 填写机型名、description.sim、groups、controllers、profiles、modes 和 runtime。顶层 schema 使用 unistackbot.robot/2。
 2. 根据[配置指南](controller_config_guide.md)登记宿主，逐项对齐命令通道和观测。严格健康模式要求资源提供 feedback_valid 与 feedback_stamp。
-3. 在 hardware/default.yaml 收紧限位和速度，按需设置步长。在插件预设中设置断流超时。核对模型、算法文件和物理后端执行器的名称、单位与范围。为各宿主分别选择急停策略。
+3. 在硬件仓 `bus/config/robots/<robot>/default.yaml` 配置总线、RobotSystem 和软限位，按需设置步长。仓外机型无硬件差量时可省略 profiles.hardware。在插件预设中设置断流超时。核对模型、算法文件和物理后端执行器的名称、单位与范围。为各宿主分别选择急停策略。
 4. 单独加载 mock，先观察，后在限位内发送小目标。以下命令最后三行在第二个终端运行。
 
 ```bash

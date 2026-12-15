@@ -54,4 +54,4 @@ bash src/UniStackBot/test/run_all.sh
 
 ## 验证配置发现
 
-机器人仓安装 ament 资源 `unistackbot_robots`，硬件仓安装纯 CMake 总线模板，算法包安装私有预设，主仓 bringup 负责运行预设。加载安装环境后用 `ros2 run unistackbot_bringup dump_robot_config.py --robot stationlite --mode split` 查看 loaded_files，各前缀应指向本次构建。新增产品和逐字段说明见[跨仓配置手册](controller_config_guide.md)。
+机器人仓安装 ament 资源 `unistackbot_robots`，硬件仓通过纯 CMake 安装 `share/unistackbot_bus/config/robots/<robot>/<profile>.yaml`，统一维护总线、RobotSystem 参数与软限位，算法包安装私有预设，主仓 bringup 负责运行预设。加载安装环境后用 `ros2 run unistackbot_bringup dump_robot_config.py --robot stationlite --mode split` 查看 loaded_files，各前缀应指向本次构建。新增产品和逐字段说明见[跨仓配置手册](controller_config_guide.md)。

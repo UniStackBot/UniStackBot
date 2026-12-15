@@ -92,13 +92,13 @@ ros2 control switch_controllers --strict --deactivate whole_body_controller --ac
 
 ## 3. 在仓库外启动自己的配置
 
-先复用 Piper 的模型和关节映射，将清单与硬件差量复制到独立目录，再通过现场覆盖启用诊断。示例中的模型宏、网格和插件由安装包提供。
+先复用 Piper 的模型和关节映射，将拓扑清单复制到独立目录，移除原机型的显式硬件短名，再通过现场覆盖启用诊断。示例中的模型宏、网格和插件由安装包提供。
 
 ```bash
 cfg=$(mktemp -d /tmp/my_robot.XXXXXXXX)
 base=$(ros2 pkg prefix --share unistackbot_description)/robots/piper
-cp -r "$base/." "$cfg/"
-sed -i 's/^robot: piper$/robot: my_robot/' "$cfg/robot.yaml"
+cp "$base/robot.yaml" "$cfg/"
+sed -i -e 's/^robot: piper$/robot: my_robot/' -e '/^  hardware: default$/d' "$cfg/robot.yaml"
 cat >"$cfg/site.yaml" <<'YAML'
 runtime:
   supervisor: {enabled: true}
@@ -109,7 +109,7 @@ ros2 run unistackbot_bringup dump_robot_config.py --config "$cfg/robot.yaml" --o
 ros2 launch unistackbot_bringup robot.launch.py config:="$cfg/robot.yaml" overlay:="$cfg/site.yaml" backend:=mock
 ```
 
-保留打印出的绝对路径，换终端时可直接传给 `config:=`。此时宿主仍叫 piper_controller。下一步按[机器人导入流程](robot_import_sop.md)换模型，再按[宿主配置指南](controller_config_guide.md)替换资源和限位。命令行显式参数优先于 robot.yaml，缺省项使用控制器配置或框架默认值。活动宿主的命令接口不能重叠，待命宿主可预先配置同一批接口供热切。
+my_robot 没有硬件预设也能使用 URDF 限位。需要沿用 Piper 配置时可显式指定 `hardware_profile:=package://unistackbot_bus/config/robots/piper/default.yaml`。保留打印出的绝对路径，换终端时可直接传给 `config:=`。此时宿主仍叫 piper_controller。下一步按[机器人导入流程](robot_import_sop.md)换模型，再按[宿主配置指南](controller_config_guide.md)替换资源和限位。命令行显式参数优先于 robot.yaml，缺省项使用控制器配置或框架默认值。活动宿主的命令接口不能重叠，待命宿主可预先配置同一批接口供热切。
 
 ## 4. 选择算法接入方式
 

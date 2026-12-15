@@ -11,4 +11,4 @@
 | 部署验证 | [Linux RT](guides/linux_rt_guide.md) · [总线设计](https://github.com/UniStackBot/unistackbot_hardware/tree/unistackbot_22.04/docs/bus) · [测试索引](../test/README.md) |
 | 理解框架 | [架构导航](architecture/README.md) · [任务单索引](architecture/plans/README.md) |
 
-[跨仓配置与字段字典](guides/controller_config_guide.md)涵盖 robot/2、硬件、算法、运行预设和现场覆盖。先用 `dump_robot_config.py` 核对限位与绑定。
+[跨仓配置与字段字典](guides/controller_config_guide.md)涵盖模型仓的 robot/2 拓扑、硬件仓的机型总线与软限位、算法、运行预设和现场覆盖。先用 `dump_robot_config.py` 核对限位与绑定。
