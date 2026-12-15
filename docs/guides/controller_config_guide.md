@@ -23,7 +23,7 @@
 |路径|类型与默认值|校验和用途|消费者|
 |---|---|---|---|
 |schema / robot|字符串，必填|固定版本 / 非空机型名，与发现目录同名|编译器、Gazebo|
-|description.sim / real|路径，按后端必填|mock、mujoco、gz 共用 sim，real 可由 `real_description:=` 指定，必须选择 RobotSystem|xacro、robot_state_publisher|
+|description.sim / real|路径，按后端必填|mock、mujoco、gz 共用 sim，hardware/2 的 real 可回退 sim 几何，旧版需显式提供 RobotSystem|xacro、robot_state_publisher|
 |groups.*|字符串[]，必填|非空，关节存在且不重复，顺序决定命令排列|UnifiedController|
 |defaults.channel|字符串，position|position、velocity、effort|command_bindings|
 |defaults.observations|字符串[]，位置和速度|position、velocity、effort 按此固定顺序按类展开，单位取自关节类型|observation_bindings|
@@ -45,7 +45,7 @@
 |profiles.algorithms.*.default / by_controller.*|路径 / 控制器到路径的映射|混用时按控制器优先，其余用 default，见 R1 Pro|算法加载器|
 |runtime|字典，默认空|覆盖运行预设，字段见下表|编译器及各节点|
 
-## unistackbot.hardware/1
+## unistackbot.hardware/2
 
 `hardware_profile:=` 优先于清单的 `profiles.hardware`。解析使用清单的 `robot` 名称。
 
@@ -53,15 +53,63 @@
 2. 短名如 `default` 优先查 `package://unistackbot_bus/config/robots/<robot>/<profile>.yaml`，其次查清单同目录下的 `hardware/<profile>.yaml`。显式短名两处都缺失时，错误会列出两个候选位置。
 3. 若清单未写、留空或为 null，且 CLI 未指定，按上述顺序尝试 default。两处均不存在时从空硬件配置开始，仍合并 `overlay.hardware`。已找到的文件若语法错误、版本不符或继承失败，直接报错。
 
-在 Piper 的 default.yaml 旁添加 serial.yaml 并重新安装后，可用 `hardware_profile:=serial` 选择。示例保留原有软限位。
+`schema` 必须为 `unistackbot.hardware/2`。可选 `extends` 引用同版本文件，按字典递归合并，数组整体替换。拒绝循环、跨版本继承、重名键与未声明字段。相对路径按声明所在文件定位。下例保留 Piper 的物理地址，只调整端口和一个软限速。
 
 ```yaml
-schema: unistackbot.hardware/1
+schema: unistackbot.hardware/2
 extends: package://unistackbot_bus/config/robots/piper/default.yaml
-bus:
-  type: serial
-  endpoint: /dev/ttyUSB0
+buses:
+  arm_can:
+    endpoint: can1
+limits:
+  joint1:
+    max_velocity: 0.5
 ```
+
+### 总线段 buses.<名称>
+
+每个名称在 XML 中成为一个独立 system 的名字，段的声明次序决定生成次序。只输出挂有轴或带 `board_layout_file` 的总线，完全没有可装配总线时拒绝。四份[内置接线示例](https://github.com/UniStackBot/unistackbot_hardware/tree/unistackbot_22.04/bus/config/robots)使用 CAN，段数依次为 Piper 1、StationLite 2、R1 Pro 4、G1 2。示例协议与地址须按实物复核。
+
+|字段|类型、默认及校验|输出与消费位置|
+|---|---|---|
+|backend|必填，canfd、serial 或 udp|RawBusSpec.bus，RobotSystem 工厂键|
+|endpoint|非空字符串，与 connection 必选其一|主站 endpoint|
+|connection.peer_ip / peer_port / bind_port|仅 UDP，IPv4、1–65535 整数端口，bind_port 默认同 peer_port|拼接 peer_ip:peer_port:bind_port。bind_ip 不受支持|
+|protocol / statemachine|可选非空字符串|段级默认键，通用装配器允许节点模板覆盖|
+|rate_hz / wait_ready_s|正数 500 / 非负数 3|主站周期 / RobotSystem 等待秒数|
+|baudrate / stale_cycles|可选正整数|通用装配器的串口波特率 / 反馈失鲜拍数|
+|scheduling.thread_priority / cpu_affinity|可选整数|通用装配器写入 MasterConfig，由主站检查适用范围|
+|feedback_timeout_s|UDP 正数，驱动默认 0.5|board_feedback_timeout_s|
+|board_ctrl_words|UDP 四个 0–255 整数|逗号分隔的四个十六进制模式字|
+|board_layout_file|UDP 可选路径或 package URI|解析为绝对路径，板卡装配器校验物理库存与逻辑槽位|
+|export_bus_state|布尔，默认 false|RobotSystem 的总线状态接口|
+
+现有 UDP 专用装配器使用自身的调度默认值。通用 scheduling、baudrate 和 stale_cycles 不应用于调整 UDP 泵，UDP 失鲜使用 feedback_timeout_s。多条同类型总线开启 export_bus_state 前请核对状态资源命名，因为驱动按 backend 键导出。
+
+### 模板、增益与物理拓扑
+
+|路径|类型、默认及校验|映射|
+|---|---|---|
+|device_profiles.*.protocol / statemachine|可选字符串，例如 dm4340 与 dm4340|通用节点协议和状态机|
+|device_profiles.*.ratio / disabled_policy|非负有限数 / hold_position 或 stop|传动比与逐轴禁动保持策略|
+|device_profiles.*.slot_kind|arm_head、wheel_drive、steer、lift|UDP 板卡槽位类型|
+|device_profiles.*.gains|可选字典，kp、kd、pcl_kp、pcl_kd|前两项交 RobotSystem，后两项映射 slot_pcl_kp、slot_pcl_kd|
+|gain_sets.*|上述四个增益名到数值列表，PCL 值非负|非空列长度必须等于引用部件的 joint_order 长度|
+|parts.*.bus / profile|非空部件必填总线名 / 可选模板名|必须引用已存在的定义|
+|parts.*.enabled|布尔，默认 true|false 时保留物理节点并强制 motion=false，显式 true 冲突拒启|
+|parts.*.joint_order / gain_set|可选名称列表 / 增益表名|引用增益表必须提供顺序，恰好列出 joints 的全部键且无重复。省略顺序时按 YAML 声明排列|
+|parts.*.joints.*|字典，全局关节名唯一|必须是几何 URDF 中的非固定关节|
+|每轴 profile / motion|模板名 / 布尔|逐轴选择的模板优先于部件模板，运动默认继承 enabled|
+|每轴 disabled_policy / ratio|同模板|覆盖选中模板|
+|每轴 address.id / can_send_id / can_recv_id|0–255 / 两个 uint32，可写十六进制|node_id 和 CAN 收发 ID|
+|每轴 address.slot_kind / slot_bus / slot_motor|类型同模板，两个 0–255 整数|覆盖槽类型，板卡装配时进一步检查物理组合及重叠|
+|每轴 address.direction / rx_extra_sign|有限数，板卡要求 ±1|slot_direction / slot_rx_extra_sign|
+|每轴 gains|与模板同名的增益字典|逐字段按轴值、gain_set、模板从高到低选择|
+|每轴 limits / 顶层 limits.*|同下表|先合并逐轴限制，再以顶层同名字段覆盖，所有后端统一校验|
+
+仅支持表中列出的参数。`adrc`、`current_limit_a`、`max_following_error_rad`、`safety_groups`、`zero_offsets` 等未实现字段会被拒绝。板卡配置示例见[六轴 UDP 环回](../../test/fixtures/real_udp_loopback/v2/board.yaml)。
+
+### 软限位与真机生成
 
 |路径|类型与默认值|校验和用途|消费者|
 |---|---|---|---|
@@ -71,12 +119,17 @@ bus:
 |limits.*.max_effort|非负数，URDF effort 或 0|effort 通道使用，其他通道注入 0|外部适配器|
 |limits.*.max_step_delta|正数，继承算法预设|按关节覆盖单拍步长|外部适配器|
 |allow_exceed_urdf / limits.*.allow_exceed_urdf|布尔，false，逐轴优先|显式 true 允许超出硬范围，仍须有限且上下界有序。部署前须复核机械约束|编译器|
-|bus.type / endpoint|字符串，未设置保留模型|对应 bus 工厂键 canfd、serial、udp 及驱动端点，示例地址必须按现场替换|RobotSystem|
-|robot_system.export_bus_state|布尔，未设置保留模型，驱动默认 false|写入硬件同名参数|RobotSystem|
-|robot_system.disabled_hold_policy|字符串，未设置沿用驱动|hold_position 或 stop，填入尚未声明 disabled_policy 的关节。与控制器急停策略独立|总线装配器|
 |xacro_args.*|标量字典，空|实机模型声明的 xacro 参数，控制后端选择由启动器保留|xacro|
 
-`limits` 对所有后端生效。revolute 和 continuous 使用弧度，prismatic 使用米。连续轮没有位置硬挡，适配器需要有限的占位边界，编译器用 ±1e12，驱动轮采用 velocity 通道。总线、robot_system、xacro_args 仅用于 real。总线覆盖要求模型中唯一的 RobotSystem。真实模型仍负责驱动所需的协议、节点和接口声明。
+`limits` 对所有后端生效。revolute 和 continuous 使用弧度，prismatic 使用米。连续轮没有位置硬挡，适配器需要有限的占位边界，编译器用 ±1e12，驱动轮采用 velocity 通道。`overlay.hardware.parts` 可按部件与关节覆盖，`overlay.hardware.limits` 可快捷收紧。最终有效值统一过 URDF 门禁。未写 max_velocity 时从 URDF 读取。
+
+real 按 `real_description`、`description.real`、`description.sim` 顺序选择几何入口。编译器展开一次，移除旧控制块和 Gazebo 控制插件，按总线生成 RobotSystem。命令通道来自 defaults 和 resource_overrides，每轴同时提供 position、velocity、effort、feedback_valid 与 feedback_stamp。通过 `allow_legacy_motion_params=true` 使用编译后的逐轴 motion。禁动轴仍保留在物理拓扑，但 RobotSystem 不导出命令接口，部署时需同步调整活动控制器资源。自动生成仅覆盖关节；自定义传感器块应沿用旧版显式描述。
+
+运行 `ros2 run unistackbot_bringup dump_robot_config.py --robot stationlite --backend real` 审阅 buses、loaded_files、limits 和控制器绑定。该命令不打开设备。独立 C++ 加载器只读取 hardware/2，输出按序的 RawBusSpec，未提供 URDF 时只传递显式 max_velocity。独立程序负责命令权限和限位执行。
+
+### unistackbot.hardware/1 兼容
+
+继续支持单一 RobotSystem 描述与 `bus.type`、`bus.endpoint`、`robot_system.export_bus_state`、`robot_system.disabled_hold_policy`、`xacro_args`、`limits`、`allow_exceed_urdf`。旧版必须提供含 RobotSystem 的 real 描述，禁动策略作为未显式声明 disabled_policy 的关节默认值。升级时把设备映射迁到 parts，并改用同版本继承。
 
 ## unistackbot.algorithm_profile/1
 

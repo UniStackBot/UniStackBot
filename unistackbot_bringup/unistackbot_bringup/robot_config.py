@@ -8,6 +8,7 @@ import yaml
 
 from .config_sources import Sources, discover_robots, mapping, merge, read_yaml, resolve_file
 from .declarative import algorithms, private_yaml, topology
+from .hardware_config import VERSION, compile_hardware, generate_systems
 from .model_config import expand, joint_limits, number
 
 
@@ -84,7 +85,7 @@ def load_hardware(sources, directory, name, profile):
 def load_robot(share, *, robot='', config='', backend='', mode='', algorithm_mode='internal',
                algorithm='', state_publish_rate_hz='', real_description='', use_supervisor='',
                execution_mode='', runtime_profile='', hardware_profile='', algorithm_profile='',
-               overlay='', urdf_xml=None, output_dir=None):
+               overlay='', urdf_xml=None, output_dir=None, expand_model=False):
     sources = Sources(share)
     available = {} if config else discover_robots(share)
     try:
@@ -99,7 +100,7 @@ def load_robot(share, *, robot='', config='', backend='', mode='', algorithm_mod
         raise ValueError(f'{path}: unsupported schema {version}')
     legacy = version == 'unistackbot.robot/1'
     site = resolve_file(overlay, Path.cwd(), share) if overlay else None
-    patch = read_yaml(site) if site else {}
+    patch = read_yaml(site, strict=True) if site else {}
     hw_patch = patch.pop('hardware', {})
     algo_patch = mapping(patch.pop('algorithms', {}), 'algorithms')
     if 'schema' in patch:
@@ -109,7 +110,7 @@ def load_robot(share, *, robot='', config='', backend='', mode='', algorithm_mod
     if not isinstance(name, str) or not name.strip():
         raise ValueError(f'{path}: missing robot name')
     runtime = mapping(spec.get('runtime', {}), 'runtime')
-    private, hw, supervisor_params = {}, {}, {}
+    private, hw, supervisor_params, buses = {}, {}, {}, {}
     if not legacy:
         allowed = {'schema', 'robot', 'description', 'groups', 'defaults', 'resource_overrides',
                    'sensors', 'controllers', 'modes', 'profiles', 'runtime'}
@@ -141,8 +142,15 @@ def load_robot(share, *, robot='', config='', backend='', mode='', algorithm_mod
         sources.record(path)
         profiles_by_host = algorithms(sources, directory, spec, choice, algo_patch)
         hardware = hardware_profile or profiles.get('hardware')
-        hw = merge(load_hardware(sources, directory, name, hardware), hw_patch)
-        if set(hw) - {'limits', 'allow_exceed_urdf', 'robot_system', 'bus', 'xacro_args'}:
+        hw = load_hardware(sources, directory, name, hardware)
+        if 'schema' in mapping(hw_patch, 'hardware'):
+            raise ValueError('overlay must not change hardware schema')
+        if site and hw.get('schema') == VERSION:
+            sources.layouts(hw_patch, site.parent)
+        hw = merge(hw, hw_patch)
+        if hw.get('schema') == VERSION:
+            buses = compile_hardware(hw)
+        elif set(hw) - {'schema', 'limits', 'allow_exceed_urdf', 'robot_system', 'bus', 'xacro_args'}:
             raise ValueError('unknown hardware parameter')
     else:
         supervisor = runtime.get('supervisor', False)
@@ -159,13 +167,19 @@ def load_robot(share, *, robot='', config='', backend='', mode='', algorithm_mod
     if backend not in ('mock', 'mujoco', 'gz', 'real'):
         raise ValueError(f'unsupported backend: {backend}')
     description = mapping(spec.get('description'), 'description')
-    model = sources.resolve((real_description or description.get('real')) if backend == 'real'
-                            else description.get('sim'), directory)
+    entry = description.get('sim')
+    if backend == 'real':
+        entry = real_description or description.get('real') or (entry if buses else None)
+    model = sources.resolve(entry, directory)
     out = Path(output_dir).resolve() if output_dir else Path()
     xml = ''
     limits = {}
-    if not legacy or output_dir or urdf_xml is not None:
-        root = expand(model, backend, hw, out / 'controllers.yaml', sources, urdf_xml)
+    if expand_model or not legacy or output_dir or urdf_xml is not None:
+        root = expand(model, backend, hw, out / 'controllers.yaml', sources, urdf_xml, generate=bool(buses))
+        if not legacy:
+            limits = joint_limits(root, hw)
+        if backend == 'real' and buses:
+            generate_systems(root, buses, spec, limits)
         xml = ET.tostring(root, encoding='unicode')
     if legacy:
         controllers = read_yaml(sources.resolve(spec.get('controllers_file'), directory))
@@ -174,7 +188,6 @@ def load_robot(share, *, robot='', config='', backend='', mode='', algorithm_mod
             raise ValueError(f'{name}: undefined mode {mode}/{algorithm_mode}')
         plan = mapping(modes[mode][algorithm_mode], 'mode configuration')
     else:
-        limits = joint_limits(root, hw)
         controllers, owned, active, inactive = topology(spec, limits, root, runtime, mode, choice)
         plan = dict(active=active, inactive=inactive)
         for host, joints in owned.items():

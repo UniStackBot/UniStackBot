@@ -159,7 +159,7 @@ ros2 run unistackbot_controller qualify_algorithm_plugin \
 
 ## 5. 从模拟验证到机台排障
 
-先在开发机验证[本机 UDP 环回](../../test/e2e/verify_real_estop_loopback.sh)。内置机型未提供现场总线装配。切换 real 前须单独提供 description.real、RobotSystem 设备映射、传感器与标定数据，按[后端指南](sim2real_backend_guide.md)逐项核对。模拟通过不能替代现场安全验收。
+先在开发机验证[本机 UDP 环回](../../test/e2e/verify_real_estop_loopback.sh)。内置 hardware/2 是示例接线。先运行 `ros2 run unistackbot_bringup dump_robot_config.py --robot piper --backend real` 审核自动生成的总线。切换 real 前须核验现场协议、地址、运动权限与标定，按[后端指南](sim2real_backend_guide.md)逐项核对。模拟通过不能替代现场安全验收。
 
 ### 机台体检
 

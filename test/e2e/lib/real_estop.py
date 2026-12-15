@@ -65,6 +65,10 @@ def run(check, capture):
         check.wait(lambda: time.monotonic() >= until, 'no old trajectory replay')
         assert check.matches(names, held, .002)
         end = time.monotonic_ns()
+        if capture is None:
+            print('PASS fake_board_daemon', via, 'rejection=13, held', held, 'two-step recovery', flush=True)
+            check.track(client, names, [.14*direction]*6, .003)
+            continue
         rows = [list(map(int, line.split())) for line in capture.read_text().splitlines()[1:-1]]
         frames = [row for row in rows if start <= row[0] <= end]
         assert len(frames) > 100 and all(len(row) == 19 and row[1::3] == [1]*6 for row in frames)
@@ -82,7 +86,7 @@ if __name__ == '__main__':
     rclpy.init()
     node = rclpy.create_node('udp_estop_acceptance')
     try:
-        run(Checks(node), Path(sys.argv[1]))
+        run(Checks(node), None if sys.argv[1] == '--daemon' else Path(sys.argv[1]))
     finally:
         node.destroy_node()
         rclpy.shutdown()

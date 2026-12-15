@@ -31,7 +31,7 @@
 | `overlay` | 空或现场差量文件，CLI 参数优先。 |
 | `algorithm` | 空时保留配置值；显式值覆盖当前 active 宿主的算法名，也可传入共享库绝对路径或 `路径::名称`。 |
 | `state_publish_rate_hz` | 空时取配置，宿主缺省 50 Hz。范围 (0, 500]，作用于选中模式的所有宿主。 |
-| `real_description` | 空时取 description.real。real 必须展开出 RobotSystem；仓内清单留空，部署方提供实机描述。 |
+| `real_description` | 空时取 description.real，hardware/2 还可回退 description.sim 并自动生成 RobotSystem。hardware/1 须提供显式 RobotSystem。 |
 | `use_supervisor` | 可选 true 或 false。显式参数优先于 `runtime.supervisor`，均未指定时关闭。 |
 | `use_rviz` | false；true 时启动 rviz2。 |
 

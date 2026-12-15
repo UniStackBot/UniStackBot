@@ -45,14 +45,14 @@ def configure_real(root, hw):
                     set_param(joint, 'disabled_policy', policy)
 
 
-def expand(model, backend, hw, controllers_file, sources, xml=None):
+def expand(model, backend, hw, controllers_file, sources, xml=None, *, generate=False):
     if xml is None:
         import xacro
         args = {'headless': 'true'}
         if backend == 'real':
             args.update({k: str(v).lower() if isinstance(v, bool) else str(v)
                          for k, v in mapping(hw.get('xacro_args', {}), 'xacro_args').items()})
-        args.update(use_ros2_control='true', use_gazebo={'gz': 'ign', 'mujoco': 'mujoco'}.get(backend, 'false'))
+        args.update(use_ros2_control='false' if generate and backend == 'real' else 'true', use_gazebo={'gz': 'ign', 'mujoco': 'mujoco'}.get(backend, 'false'))
         if backend == 'gz':
             args['controllers_file'] = str(controllers_file)
         start = len(xacro.all_includes)
@@ -60,7 +60,7 @@ def expand(model, backend, hw, controllers_file, sources, xml=None):
         for path in xacro.all_includes[start:]:
             sources.record(Path(path).resolve())
     root = ET.fromstring(xml)
-    if backend == 'real':
+    if backend == 'real' and not generate:
         configure_real(root, hw)
     elif backend == 'gz':
         # Legacy /1 models may omit the Gazebo plugin or use a static path.

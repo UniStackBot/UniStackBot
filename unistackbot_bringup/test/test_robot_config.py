@@ -289,9 +289,8 @@ class RobotConfigTest(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             path = resolve_file(PIPER_HARDWARE, self.root, missing)
             profile = yaml.safe_load(path.read_text())
-            self.assertEqual(profile['bus'], dict(type='canfd', endpoint='can0'))
-            self.assertEqual(profile['robot_system'], dict(export_bus_state=False,
-                                                           disabled_hold_policy='hold_position'))
+            self.assertEqual(profile['buses']['arm_can']['backend'], 'canfd')
+            self.assertEqual(profile['buses']['arm_can']['endpoint'], 'can0')
         with self.assertRaises(ValueError):
             resolve_file('package://bad/../config', self.root, missing)
 
@@ -346,12 +345,15 @@ class RobotConfigTest(unittest.TestCase):
         self.assertIn(str(profile), cfg.loaded_files)
 
     def test_real_hardware_profile(self):
+        legacy = self.root / 'legacy.yaml'
+        legacy.write_text('schema: unistackbot.hardware/1\nbus: {type: canfd, endpoint: can0}\n'
+                          'robot_system: {export_bus_state: false, disabled_hold_policy: hold_position}\n')
         hw = self.root / 'hardware.yaml'
-        hw.write_text(f'schema: unistackbot.hardware/1\nextends: {PIPER_HARDWARE}\n'
+        hw.write_text(f'schema: unistackbot.hardware/1\nextends: {legacy}\n'
                       'bus:\n  type: serial\n  endpoint: /dev/ttyUSB0\n')
         xml = load_robot(self.share, robot='piper').urdf_xml.replace(
             'unistackbot_sim_control/SimControlHardware', 'unistackbot_robot_system/RobotSystem')
-        for profile, bus, endpoint in [(PIPER_HARDWARE, 'canfd', 'can0'), (str(hw), 'serial', '/dev/ttyUSB0')]:
+        for profile, bus, endpoint in [(str(legacy), 'canfd', 'can0'), (str(hw), 'serial', '/dev/ttyUSB0')]:
             with self.subTest(profile=profile):
                 cfg = load_robot(self.share, robot='piper', backend='real', real_description=str(self.root/'arm.urdf'),
                                  hardware_profile=profile, urdf_xml=xml)
@@ -450,3 +452,115 @@ class RobotConfigTest(unittest.TestCase):
         for host in cfg.private_configs:
             private = Path(cfg.controllers[host]['ros__parameters']['private_config_path'])
             self.assertEqual(yaml.safe_load(private.read_text()), cfg.private_configs[host])
+
+    def test_hardware_v2_models(self):
+        for name, expected in [('stationlite', {'left_can': 6, 'right_can': 6}),
+                               ('piper', {'arm_can': 7}),
+                               ('r1_pro', {'left_arm_can': 7, 'right_arm_can': 7, 'torso_can': 4, 'chassis_can': 6}),
+                               ('g1', {'legs_can': 12, 'upper_can': 17})]:
+            with self.subTest(robot=name):
+                real = load_robot(self.share, robot=name, backend='real')
+                root = ET.fromstring(real.urdf_xml)
+                systems = root.findall('ros2_control')
+                self.assertEqual([s.get('name') for s in systems], list(expected))
+                self.assertNotIn('SimControlHardware', real.urdf_xml)
+                all_axes = set()
+                for i, system in enumerate(systems):
+                    self.assertEqual(system.findtext('hardware/plugin'), 'unistackbot_robot_system/RobotSystem')
+                    bus = {p.get('name'): p.text for p in system.findall('hardware/param')}
+                    self.assertEqual((bus['bus'], bus['endpoint'], bus['allow_legacy_motion_params']),
+                                     ('canfd', f'can{i}', 'true'))
+                    self.assertEqual(len(system.findall('joint')), expected[system.get('name')])
+                    for j, axis in enumerate(system.findall('joint'), 1):
+                        n = axis.get('name')
+                        self.assertNotIn(n, all_axes)
+                        all_axes.add(n)
+                        params = {p.get('name'): p.text for p in axis.findall('param')}
+                        self.assertEqual(float(params['max_velocity']), real.limits[n]['max_velocity'])
+                        self.assertEqual({s.get('name') for s in axis.findall('state_interface')},
+                                         {'position', 'velocity', 'effort', 'feedback_valid', 'feedback_stamp'})
+                        drive = n.startswith('wheel_motor')
+                        self.assertEqual(axis.find('command_interface').get('name'), 'velocity' if drive else 'position')
+                        self.assertEqual(params['disabled_policy'], 'stop' if drive else 'hold_position')
+                        if name == 'stationlite':
+                            self.assertEqual(params['protocol'], 'dm4340' if j <= 3 else 'dm4310')
+                            self.assertEqual((int(params['can_send_id']), int(params['can_recv_id'])), (j, 16+j))
+                            self.assertEqual(real.limits[n]['max_velocity'], 3.0)
+                self.assertEqual(len(all_axes), sum(expected.values()))
+                for backend in ('mock', 'mujoco', 'gz'):
+                    cfg = load_robot(self.share, robot=name, backend=backend)
+                    self.assertEqual(cfg.limits, real.limits)
+                    self.assertEqual(cfg.private_configs, real.private_configs)
+                    for host in cfg.active + cfg.inactive:
+                        for key in ('command_bindings', 'observation_bindings', 'estop_policies'):
+                            self.assertEqual(cfg.controllers[host]['ros__parameters'][key],
+                                             real.controllers[host]['ros__parameters'][key])
+
+    def test_board_generation(self):
+        fixture = BRINGUP.parent/'test/fixtures/real_udp_loopback/v2'
+        self.assertNotIn('<ros2_control', (fixture/'arm.urdf').read_text())
+        hw = self.root/'udp.yaml'
+        hw.write_text(f"""schema: unistackbot.hardware/2
+extends: {fixture/'board.yaml'}
+device_profiles:
+  arm_motor:
+    gains: {{kp: 1, kd: 2, pcl_kp: 3}}
+gain_sets:
+  test:
+    kp: [10, 20, 30, 40, 50, 60]
+    pcl_kp: [1, 2, 3, 4, 5, 6]
+parts:
+  arm:
+    gain_set: test
+    joint_order: [joint2, joint1, joint3, joint4, joint5, joint6]
+    joints:
+      joint2:
+        gains: {{kp: 11}}
+        limits: {{max_velocity: 0.9}}
+""")
+        site = self.site(hardware={'parts': {'arm': {'enabled': False, 'joints': {
+            'joint1': {'limits': {'max_velocity': 0.8}}}}}, 'limits': {'joint2': {'max_velocity': 0.6}}})
+        cfg = load_robot(self.share, config=str(fixture/'robot.yaml'), backend='real',
+                         hardware_profile=str(hw), overlay=site)
+        system = ET.fromstring(cfg.urdf_xml).find('ros2_control')
+        self.assertEqual(system.findtext("hardware/param[@name='endpoint']"), '127.0.0.1:39001:39002')
+        self.assertEqual(system.findtext("hardware/param[@name='board_ctrl_words']"), '0x04,0x00,0x00,0x00')
+        self.assertEqual(system.find('joint').get('name'), 'joint2')
+        rows = {j.get('name'): {p.get('name'): p.text for p in j.findall('param')} for j in system.findall('joint')}
+        self.assertTrue(all(p['motion'] == 'false' for p in rows.values()))
+        self.assertEqual([float(rows['joint2'][k]) for k in ('kp','kd','slot_pcl_kp','max_velocity')], [11,2,1,0.6])
+        self.assertEqual(float(rows['joint1']['kp']), 20)
+        self.assertEqual(cfg.limits['joint1']['max_velocity'], 0.8)
+        self.assertEqual(cfg.private_configs['arm_controller']['joints']['joint2']['max_velocity'], 0.6)
+
+    def test_hardware_v2_rejections(self):
+        fixture = BRINGUP.parent/'test/fixtures/real_udp_loopback/v2/robot.yaml'
+        for patch_data in [
+                {'safety_groups': {}}, {'device_profiles': {'arm_motor': {'adrc': 1}}},
+                {'buses': {'loopback': {'endpoint': 'bad'}}},
+                {'buses': {'loopback': {'connection': {'bind_ip': '127.0.0.1'}}}},
+                {'buses': {'loopback': {'board_ctrl_words': [0, 0, 0, 256]}}},
+                {'buses': {'loopback': {'rate_hz': '500'}}},
+                {'parts': {'arm': {'bus': 'missing'}}},
+                {'parts': {'arm': {'enabled': False, 'joints': {'joint1': {'motion': True}}}}},
+                {'parts': {'arm': {'joints': {'ghost': {}}}}},
+                {'parts': {'arm': {'joints': {'joint1': {'address': {'slot_motor': 256}}}}}},
+                {'parts': {'arm': {'joints': {'joint1': {'limits': {'max': 2}}}}}},
+                {'parts': {'other': {'bus': 'loopback', 'joints': {'joint1': {}}}}},
+                {'parts': {'arm': {'gain_set': 'g', 'joint_order': [f'joint{i}' for i in range(1, 7)]}},
+                 'gain_sets': {'g': {'kp': [1]}}}]:
+            with self.subTest(patch=patch_data), self.assertRaises(ValueError):
+                load_robot(self.share, config=str(fixture), backend='real', overlay=self.site(hardware=patch_data))
+
+    def test_hardware_versions(self):
+        hw = self.root/'hw.yaml'
+        base = self.root/'base.yaml'
+        for version, parent in [(1, 2), (2, 1), (2, 2)]:
+            hw.write_text(f'schema: unistackbot.hardware/{version}\nextends: base.yaml')
+            extra = '\nextends: hw.yaml' if version == parent else ''
+            base.write_text(f'schema: unistackbot.hardware/{parent}{extra}')
+            with self.assertRaisesRegex(ValueError, 'cyclic|same schema'):
+                load_robot(self.share, robot='piper', hardware_profile=str(hw))
+        hw.write_text('schema: unistackbot.hardware/2\nbuses: {}\nbuses: {}')
+        with self.assertRaisesRegex(ValueError, 'duplicate'):
+            load_robot(self.share, robot='piper', hardware_profile=str(hw))

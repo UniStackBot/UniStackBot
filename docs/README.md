@@ -12,3 +12,5 @@
 | 理解框架 | [架构导航](architecture/README.md) · [任务单索引](architecture/plans/README.md) |
 
 [跨仓配置与字段字典](guides/controller_config_guide.md)涵盖模型仓的 robot/2 拓扑、硬件仓的机型总线与软限位、算法、运行预设和现场覆盖。先用 `dump_robot_config.py` 核对限位与绑定。
+
+[多总线硬件配置](guides/controller_config_guide.md)介绍 hardware/2、真机系统自动生成和旧版兼容。参见[UDP 纯几何环回](../test/fixtures/real_udp_loopback/v2/robot.yaml)。

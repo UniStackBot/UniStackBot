@@ -13,9 +13,19 @@ def mapping(value, field):
     return value
 
 
-def read_yaml(path):
+class UniqueKeysLoader(yaml.SafeLoader):
+    def construct_mapping(self, node, deep=False):
+        seen = set()
+        for key, _ in node.value:
+            if key.value in seen:
+                raise ValueError(f'duplicate YAML key {key.value} at {key.start_mark}')
+            seen.add(key.value)
+        return super().construct_mapping(node, deep)
+
+
+def read_yaml(path, *, strict=False):
     with path.open() as stream:
-        return mapping(yaml.safe_load(stream), str(path))
+        return mapping(yaml.load(stream, Loader=UniqueKeysLoader if strict else yaml.SafeLoader), str(path))
 
 
 def merge(base, patch):
@@ -120,11 +130,23 @@ class Sources:
         path = resolve_file(value, directory, self.share)
         if path in stack:
             raise ValueError(f'cyclic extends: {path}')
-        data = read_yaml(path)
-        if data.pop('schema', None) != f'unistackbot.{kind}/1':
+        data = read_yaml(path, strict=kind == 'hardware')
+        schema = data.get('schema')
+        if kind == 'hardware' and schema == 'unistackbot.hardware/2':
+            self.layouts(data, path.parent)
+        elif schema != f'unistackbot.{kind}/1':
             raise ValueError(f'{path}: invalid {kind} schema')
         if 'extends' in data:
             base = self.profile(data.pop('extends'), path.parent, kind, (*stack, path))
+            if schema != base['schema']:
+                raise ValueError(f'{path}: extends must use the same schema')
             data = merge(base, data)
         self.record(path)
+        if not stack and kind != 'hardware':
+            data.pop('schema')
         return data
+
+    def layouts(self, data, directory):
+        for bus in mapping(data.get('buses', {}), 'buses').values():
+            if 'board_layout_file' in mapping(bus, 'bus'):
+                bus['board_layout_file'] = str(self.resolve(bus['board_layout_file'], directory))

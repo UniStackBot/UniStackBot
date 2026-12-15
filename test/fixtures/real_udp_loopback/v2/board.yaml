@@ -1,0 +1,45 @@
+schema: unistackbot.hardware/2
+buses:
+  loopback:
+    backend: udp
+    connection:
+      peer_ip: 127.0.0.1
+      peer_port: 39001
+      bind_port: 39002
+    protocol: udp_board
+    statemachine: udp_board
+    feedback_timeout_s: 0.5
+    board_ctrl_words: [0x04, 0x00, 0x00, 0x00]
+device_profiles:
+  arm_motor:
+    slot_kind: arm_head
+    disabled_policy: hold_position
+parts:
+  arm:
+    bus: loopback
+    profile: arm_motor
+    joints:
+      joint1:
+        address:
+          slot_bus: 0
+          slot_motor: 0
+      joint2:
+        address:
+          slot_bus: 0
+          slot_motor: 1
+      joint3:
+        address:
+          slot_bus: 0
+          slot_motor: 2
+      joint4:
+        address:
+          slot_bus: 0
+          slot_motor: 3
+      joint5:
+        address:
+          slot_bus: 0
+          slot_motor: 4
+      joint6:
+        address:
+          slot_bus: 0
+          slot_motor: 5

@@ -2,6 +2,7 @@
 """Audit the same configuration used by robot.launch.py without creating nodes."""
 import argparse
 import json
+import xml.etree.ElementTree as ET
 from pathlib import Path
 import yaml
 
@@ -20,11 +21,18 @@ def main():
     parser.add_argument('--format', choices=['yaml', 'json'], default='yaml')
     args = vars(parser.parse_args())
     fmt = args.pop('format')
-    config = load_robot(get_package_share_directory, **args)
+    config = load_robot(get_package_share_directory, **args, expand_model=True)
     if args['output_dir']:
         Path(args['output_dir']).mkdir(parents=True, exist_ok=False)
         config.write_parameters(args['output_dir'])
-    report = dict(robot=config.robot, backend=config.backend, loaded_files=config.loaded_files,
+    buses = []
+    if config.backend == 'real':
+        for control in ET.fromstring(config.urdf_xml).findall('ros2_control'):
+            if control.findtext('hardware/plugin') == 'unistackbot_robot_system/RobotSystem':
+                buses.append(dict(name=control.get('name'), joint_count=len(control.findall('joint')),
+                                  backend=control.findtext("hardware/param[@name='bus']"),
+                                  endpoint=control.findtext("hardware/param[@name='endpoint']")))
+    report = dict(robot=config.robot, backend=config.backend, buses=buses, loaded_files=config.loaded_files,
                   active=config.active, inactive=config.inactive, controllers=config.controllers,
                   private_configs=config.private_configs, supervisor=config.supervisor_params,
                   use_supervisor=config.use_supervisor, limits=config.limits,

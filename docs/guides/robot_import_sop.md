@@ -42,4 +42,4 @@ ros2 topic echo /joint_states --once
 
 ## 4. 更换后端
 
-为 MuJoCo 配好刚体、关节和执行器，Gazebo 分支使用 controllers_file 接收动态生成的参数文件。分别展开 use_gazebo:=mujoco 和 use_gazebo:=ign 检查插件和资源，再切换启动参数。真机另备 description.real 与总线装配，先通过环回验证。详见[后端、传感器与真机验证](sim2real_backend_guide.md)。
+为 MuJoCo 配好刚体、关节和执行器，Gazebo 分支使用 controllers_file 接收动态生成的参数文件。分别展开 use_gazebo:=mujoco 和 use_gazebo:=ign 检查插件和资源，再切换启动参数。hardware/2 按 buses 和 parts 从几何模型生成真机系统。先用 dump_robot_config.py --backend real 核验总线数、关节顺序与限速，再通过环回验证。详见[后端、传感器与真机验证](sim2real_backend_guide.md)。

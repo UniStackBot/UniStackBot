@@ -29,7 +29,8 @@
 | P20 本地六仓物理拆分与多仓工作区全栈联调 | [Codex P20 任务单](codex_p20_physical_six_repo_split_task.md) | 将 P19 验通的 22 个纯通用框架包正式拆分落盘至 `/home/work/project/git_project/UniStackBot/src/` 下 6 个独立 Git 仓库（统一分支 `unistackbot_22.04`），配置真实 `workspace.repos`，完成单工作区 `colcon build`、零 ROS 独立构建与 10/10 E2E 全栈验收（已通过审核） |
 | P21 六仓开源化加固（P0 + P1 + 接口仓扁平化） | [Codex P21 任务单](codex_p21_six_repo_oss_hardening_task.md) | 将 `unistackbot_interfaces` 扁平化为单层 ROS 包、`workspace.repos` 切换匿名 HTTPS 并补 SSH 版、清零 22 个 `package.xml` 的 `TODO`、将 `unistackbot_hardware` 6 包升格为 100% 零 ROS 纯 CMake 并为全部 6 仓补齐 GitHub Actions CI（已通过审核） |
 | P22 外部算法减负：`AlgorithmBase`、纯 `dlopen` 导出与 Python `RobotClient` | [Codex P22 任务单](codex_p22_algorithm_base_dlopen_and_robot_client_task.md) | 在 `unistackbot_contract` 新增纯 C 导出宏 `UNISTACKBOT_EXPORT_ALGORITHM` 与零分配托管基类 `AlgorithmBase`，全面切换纯 `dlopen` 加载（消灭算法插件侧 `pluginlib`/`plugin.xml` 并让 `qualify_algorithm_plugin` 零 ROS），并在 `unistackbot_demo` 提供极薄 Python `RobotClient` 客户端（已通过审核） |
-| P23 跨仓四层声明式配置体系与权威字段字典 | [Codex P23 任务单](codex_p23_cross_repo_declarative_config_task.md) | 落地跨仓声明式配置编译器（`unistackbot.robot/2`、URDF 单源限位与软限位收紧门禁、纯 CMake 3 级 `package://` 解析、`ament_index` 自动跨仓发现、`dump_robot_config.py`），将 4 款机型精简配置迁入 `unistackbot_robots` 实现主框架仓 0 机型配置，并补齐完整配置字段手册（待独立审核） |
-| P23-Fix 机型硬件与总线配置归口 | [Codex P23-Fix 任务单](codex_p23_fix_hardware_robot_config_consolidation_task.md) | 按机型合并总线与软限位，统一块状 YAML，支持仓外硬件预设兜底与省略（待独立审核） |
+| P23 跨仓四层声明式配置体系与权威字段字典 | [Codex P23 任务单](codex_p23_cross_repo_declarative_config_task.md) | 落地跨仓声明式配置编译器（`unistackbot.robot/2`、URDF 单源限位与软限位收紧门禁、纯 CMake 3 级 `package://` 解析、`ament_index` 自动跨仓发现、`dump_robot_config.py`），将 4 款机型精简配置迁入 `unistackbot_robots` 实现主框架仓 0 机型配置，并补齐完整配置字段手册（已通过审核） |
+| P23-Fix 机型硬件与总线配置归口 | [Codex P23-Fix 任务单](codex_p23_fix_hardware_robot_config_consolidation_task.md) | 按机型合并总线与软限位，统一块状 YAML，支持仓外硬件预设兜底与省略（已通过审核） |
+| P24 多总线硬件配置与独立加载器 | [Codex P24 任务单](codex_p24_hardware_v2_bus_schema_and_loader_task.md) | hardware/2 多总线编译、真机 RobotSystem 自动生成、纯几何 UDP 闭环和零 ROS C++ 加载器（待独立审核） |
 
-本目录保留 P0–P23 及 P23-Fix 执行任务单；更早历史记录可通过 Git 提交历史追溯。
+本目录保留 P0–P24（含 P23-Fix） 执行任务单；更早历史记录可通过 Git 提交历史追溯。
