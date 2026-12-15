@@ -1,0 +1,8 @@
+schema: unistackbot.runtime/1
+update_rate_hz: 500
+execution_mode: async_worker
+state_publish_rate_hz: 50.0
+stream_default_ttl_ms: 500
+estop_topic: /robot/emergency_stop
+flight_recorder: {enabled: false}
+supervisor: {enabled: false}

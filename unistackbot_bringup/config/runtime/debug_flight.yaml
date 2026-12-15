@@ -1,0 +1,4 @@
+schema: unistackbot.runtime/1
+extends: default.yaml
+flight_recorder: {enabled: true, capacity: 2048, post_trigger_frames: 150}
+supervisor: {enabled: true}

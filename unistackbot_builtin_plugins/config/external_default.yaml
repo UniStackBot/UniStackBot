@@ -1,0 +1,4 @@
+schema: unistackbot.algorithm_profile/1
+algorithm: external_algorithm_adapter
+limits_injection: external_adapter_v1
+params: {cmd_timeout_s: 0.25, default_max_step_delta: 0.002}

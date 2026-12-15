@@ -1,0 +1,5 @@
+schema: unistackbot.algorithm_profile/1
+algorithm: joint_position_adapter
+limits_injection: joint_position_v1
+params:
+  otg: {max_acceleration: 2.0, max_jerk: 10.0, max_target_jump: 0.05}

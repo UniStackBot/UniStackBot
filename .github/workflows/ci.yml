@@ -52,6 +52,7 @@ jobs:
           source /opt/ros/humble/setup.bash
           source install/setup.bash
           python3 -m unittest discover -s src/UniStackBot/unistackbot_bringup/test -v
+          ros2 run unistackbot_bringup dump_robot_config.py --robot g1 --mode split --format json > g1.json
           python3 -m unittest discover -s src/UniStackBot/unistackbot_demo/test -v
           for pkg in robot_system controller sim_control builtin_plugins interface; do
             ctest --test-dir "build/unistackbot_$pkg" --no-tests=error --output-on-failure -R '^(algorithm_dlopen|bus_registry|robot_system_multichannel|unified_controller_bindings|sim_channels|joint_position_adapter|external_algorithm_adapter|interface_contract)$'

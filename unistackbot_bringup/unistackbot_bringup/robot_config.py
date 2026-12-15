@@ -1,9 +1,19 @@
-"""Resolve a unistackbot.robot/1 manifest before creating launch actions."""
+"""Resolve a unistackbot.robot/1 or /2 manifest before creating launch actions."""
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import yaml
+
+from .config_sources import Sources, discover_robots, mapping, merge, read_yaml, resolve_file
+from .declarative import algorithms, private_yaml, topology
+from .model_config import expand, joint_limits, number
+
+
+class ParameterDumper(yaml.SafeDumper):
+    def ignore_aliases(self, data):
+        return True
 
 
 @dataclass
@@ -15,32 +25,19 @@ class RobotConfig:
     active: list
     inactive: list
     use_supervisor: bool = False
+    supervisor_params: dict = field(default_factory=dict)
+    loaded_files: list = field(default_factory=list)
+    private_configs: dict = field(default_factory=dict)
+    urdf_xml: str = ''
+    limits: dict = field(default_factory=dict)
 
-
-def mapping(value, field):
-    if not isinstance(value, dict):
-        raise ValueError(f'{field} must be a mapping')
-    return value
-
-
-def read_yaml(path):
-    with path.open() as stream:
-        return mapping(yaml.safe_load(stream), str(path))
-
-
-def resolve_file(value, directory, share):
-    if not isinstance(value, str) or not value:
-        raise ValueError(f'expected a file path relative to {directory}')
-    if value.startswith('package://'):
-        package, _, rel = value[len('package://'):].partition('/')
-        if not package or not rel or Path(rel).is_absolute() or '..' in Path(rel).parts:
-            raise ValueError(f'invalid package path: {value}')
-        path = Path(share(package)) / rel
-    else:
-        path = directory / Path(value).expanduser()
-    if not path.is_file():
-        raise ValueError(f'file not found: {path}')
-    return path.resolve()
+    def write_parameters(self, directory):
+        directory = Path(directory)
+        for host, config in self.private_configs.items():
+            (directory / f'{host}.yaml').write_text(yaml.safe_dump(config))
+        path = directory / 'controllers.yaml'
+        path.write_text(yaml.dump(self.controllers, Dumper=ParameterDumper))
+        return path
 
 
 EXECUTION_FIELDS = ('execution_mode', 'inline_rt_budget_us',
@@ -58,28 +55,76 @@ def validate_execution(params):
             raise ValueError(f'{key} must be an integer in [{low}, {high}]')
 
 
-def load_robot(share, *, robot='', config='', backend='', mode='single', algorithm_mode='internal',
-              algorithm='', state_publish_rate_hz='', real_description='', use_supervisor='', execution_mode=''):
-    root = Path(share('unistackbot_bringup')) / 'config/robots'
+def load_robot(share, *, robot='', config='', backend='', mode='', algorithm_mode='internal',
+               algorithm='', state_publish_rate_hz='', real_description='', use_supervisor='',
+               execution_mode='', runtime_profile='', hardware_profile='', algorithm_profile='',
+               overlay='', urdf_xml=None, output_dir=None):
+    sources = Sources(share)
+    available = {} if config else discover_robots(share)
     try:
-        if config:
-            path = resolve_file(config, Path.cwd(), share)
-        elif robot and robot != '..' and Path(robot).name == robot:
-            path = resolve_file('robot.yaml', root / robot, share)
-        else:
-            raise ValueError('specify robot or config')
+        path = sources.resolve(config, Path.cwd()) if config else sources.record(available[robot])
     except (LookupError, ValueError) as error:
-        available = ', '.join(sorted(p.parent.name for p in root.glob('*/robot.yaml')))
-        raise ValueError(f'{error}; available robots: {available}') from error
-
+        choices = ', '.join(sorted(available or discover_robots(share)))
+        raise ValueError(f'{error}; available robots: {choices}') from error
     spec = read_yaml(path)
-    if spec.get('schema') != 'unistackbot.robot/1':
-        raise ValueError(f'{path}: expected schema unistackbot.robot/1')
+    directory = path.parent
+    version = spec.get('schema')
+    if version not in ('unistackbot.robot/1', 'unistackbot.robot/2'):
+        raise ValueError(f'{path}: unsupported schema {version}')
+    legacy = version == 'unistackbot.robot/1'
+    site = resolve_file(overlay, Path.cwd(), share) if overlay else None
+    patch = read_yaml(site) if site else {}
+    hw_patch = patch.pop('hardware', {})
+    algo_patch = mapping(patch.pop('algorithms', {}), 'algorithms')
+    if 'schema' in patch:
+        raise ValueError('overlay must not change schema')
+    spec = merge(spec, patch)
     name = spec.get('robot')
     if not isinstance(name, str) or not name.strip():
         raise ValueError(f'{path}: missing robot name')
     runtime = mapping(spec.get('runtime', {}), 'runtime')
-    supervisor = runtime.get('supervisor', False)
+    private, hw, supervisor_params = {}, {}, {}
+    if not legacy:
+        allowed = {'schema', 'robot', 'description', 'groups', 'defaults', 'resource_overrides',
+                   'sensors', 'controllers', 'modes', 'profiles', 'runtime'}
+        if spec.keys() - allowed:
+            raise ValueError(f'unknown robot fields: {spec.keys() - allowed}')
+        profiles = mapping(spec.get('profiles'), 'profiles')
+        preset = runtime_profile or profiles.get('runtime', 'default')
+        if '/' not in preset and not preset.endswith('.yaml'):
+            preset = f'package://unistackbot_bringup/config/runtime/{preset}.yaml'
+        runtime = merge(sources.profile(preset, directory, 'runtime'), runtime)
+        allowed_runtime = {'default_backend', 'default_mode', 'update_rate_hz', 'state_publish_rate_hz',
+                           'estop_topic', 'health_source_mode', 'stream_default_ttl_ms', 'flight_recorder',
+                           'supervisor', *EXECUTION_FIELDS}
+        if runtime.keys() - allowed_runtime:
+            raise ValueError(f'unknown runtime fields: {runtime.keys() - allowed_runtime}')
+        if type(runtime.get('update_rate_hz')) is not int or runtime['update_rate_hz'] <= 0:
+            raise ValueError('update_rate_hz must be a positive integer')
+        supervisor_spec = mapping(runtime.get('supervisor', {}), 'supervisor')
+        if supervisor_spec.keys() - {'enabled', 'host_timeout_s', 'joint_state_timeout_s', 'publish_hz'}:
+            raise ValueError('unknown supervisor parameter')
+        supervisor = supervisor_spec.get('enabled', False)
+        for key, dest in [('publish_hz', 'publish_hz'), ('host_timeout_s', 'host_silent_timeout_s'),
+                          ('joint_state_timeout_s', 'js_dropout_timeout_s')]:
+            if key in supervisor_spec:
+                supervisor_params[dest] = number(supervisor_spec[key], key, positive=True)
+        choice = algorithm_profile or algorithm_mode
+        # Record the manifest after its runtime defaults in merge order.
+        sources.files.remove(str(path))
+        sources.record(path)
+        profiles_by_host = algorithms(sources, directory, spec, choice, algo_patch)
+        hardware = hardware_profile or profiles.get('hardware', 'default')
+        if '/' not in hardware and not hardware.endswith('.yaml'):
+            hardware = f'hardware/{hardware}.yaml'
+        hw = merge(sources.profile(hardware, directory, 'hardware'), hw_patch)
+        if set(hw) - {'limits', 'allow_exceed_urdf', 'robot_system', 'bus', 'xacro_args'}:
+            raise ValueError('unknown hardware parameter')
+    else:
+        supervisor = runtime.get('supervisor', False)
+    if site:
+        sources.record(site)
+    mode = mode or runtime.get('default_mode', 'single')
     if not isinstance(supervisor, bool):
         raise ValueError('runtime.supervisor must be a boolean')
     if use_supervisor not in ('', 'true', 'false'):
@@ -90,9 +135,29 @@ def load_robot(share, *, robot='', config='', backend='', mode='single', algorit
     if backend not in ('mock', 'mujoco', 'gz', 'real'):
         raise ValueError(f'unsupported backend: {backend}')
     description = mapping(spec.get('description'), 'description')
-    model = resolve_file((real_description or description.get('real')) if backend == 'real'
-                         else description.get('sim'), path.parent, share)
-    controllers = read_yaml(resolve_file(spec.get('controllers_file'), path.parent, share))
+    model = sources.resolve((real_description or description.get('real')) if backend == 'real'
+                            else description.get('sim'), directory)
+    out = Path(output_dir).resolve() if output_dir else Path()
+    xml = ''
+    limits = {}
+    if not legacy or output_dir or urdf_xml is not None:
+        root = expand(model, backend, hw, out / 'controllers.yaml', sources, urdf_xml)
+        xml = ET.tostring(root, encoding='unicode')
+    if legacy:
+        controllers = read_yaml(sources.resolve(spec.get('controllers_file'), directory))
+        modes = mapping(spec.get('modes'), 'modes')
+        if mode not in modes or algorithm_mode not in mapping(modes[mode], mode):
+            raise ValueError(f'{name}: undefined mode {mode}/{algorithm_mode}')
+        plan = mapping(modes[mode][algorithm_mode], 'mode configuration')
+    else:
+        limits = joint_limits(root, hw)
+        controllers, owned, active, inactive = topology(spec, limits, root, runtime, mode, choice)
+        plan = dict(active=active, inactive=inactive)
+        for host, joints in owned.items():
+            profile = profiles_by_host[host]
+            private[host] = private_yaml(profile, joints)
+            params = controllers[host]['ros__parameters']
+            params.update(algorithm=profile['algorithm'], private_config_path=str(out / f'{host}.yaml'))
     manager = mapping(mapping(controllers.get('controller_manager'), 'controller_manager')
                       .get('ros__parameters'), 'controller_manager.ros__parameters')
     if 'update_rate_hz' in runtime:
@@ -102,10 +167,6 @@ def load_robot(share, *, robot='', config='', backend='', mode='single', algorit
         manager['update_rate'] = rate
         if '/**' in controllers:
             controllers['/**']['ros__parameters']['update_rate'] = rate
-    modes = mapping(spec.get('modes'), 'modes')
-    if mode not in modes or algorithm_mode not in mapping(modes[mode], mode):
-        raise ValueError(f'{name}: undefined mode {mode}/{algorithm_mode}')
-    plan = mapping(modes[mode][algorithm_mode], 'mode configuration')
     active, inactive = plan.get('active'), plan.get('inactive', [])
     if not isinstance(active, list) or not active or not isinstance(inactive, list):
         raise ValueError('expected non-empty active list and optional inactive list')
@@ -121,8 +182,10 @@ def load_robot(share, *, robot='', config='', backend='', mode='single', algorit
         # Break YAML aliases so overrides for one host cannot mutate a sibling.
         controllers[host] = deepcopy(mapping(controllers.get(host), host))
         params = mapping(controllers[host].get('ros__parameters'), host)
+        params.update({key: runtime[key] for key in ('state_publish_rate_hz', 'estop_topic', 'health_source_mode',
+                        'stream_default_ttl_ms', *EXECUTION_FIELDS)
+                       if key in runtime and (legacy or key not in params)})
         params.setdefault('health_source_mode', 'strict' if backend in ('mock', 'real') else 'derived_from_host_clock')
-        params.update({key: runtime[key] for key in ('state_publish_rate_hz', 'estop_topic', *EXECUTION_FIELDS) if key in runtime})
         override = mapping(overrides.get(host, {}), f'overrides.{host}')
         flight = {}
         for source in (params, runtime, override):
@@ -151,7 +214,13 @@ def load_robot(share, *, robot='', config='', backend='', mode='single', algorit
             if type(rate) not in (float, int) or not 0 < rate <= 500:
                 raise ValueError(f'{host}: expected 0 < state_publish_rate_hz <= 500')
             params['state_publish_rate_hz'] = float(rate)
-        params['private_config_path'] = str(resolve_file(params.get('private_config_path'), path.parent, share))
+        if legacy:
+            params['private_config_path'] = str(sources.resolve(params.get('private_config_path'), directory))
+        ttl = params.get('stream_default_ttl_ms', 500)
+        if type(ttl) is not int or not 0 < ttl <= (2**64-1)//1000000:
+            raise ValueError('invalid stream_default_ttl_ms')
+        if params['health_source_mode'] not in ('strict', 'derived_from_host_clock'):
+            raise ValueError('invalid health_source_mode')
     # Only the selected active hosts share the current controller manager cycle.
     inline = [controllers[h]['ros__parameters'] for h in active
               if controllers[h]['ros__parameters'].get('execution_mode') == 'inline_rt']
@@ -172,4 +241,5 @@ def load_robot(share, *, robot='', config='', backend='', mode='single', algorit
         if total > 0.5 * period_us + 1e-6:
             raise ValueError(f'inline_rt hosts share one serial CM cycle: {total} us total. '
                              f'Split budgets to <= 50% ({period_us / 2:g} us) or use async_worker')
-    return RobotConfig(name, backend, model, controllers, active, inactive, supervisor)
+    return RobotConfig(name, backend, model, controllers, active, inactive, supervisor,
+                       supervisor_params, sources.files, private, xml, limits)

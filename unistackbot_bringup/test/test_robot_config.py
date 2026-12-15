@@ -1,5 +1,9 @@
 from pathlib import Path
 import shutil
+import json
+import os
+import subprocess
+from unittest.mock import patch
 import sys
 import tempfile
 import unittest
@@ -9,7 +13,7 @@ import yaml
 
 BRINGUP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BRINGUP))
-from unistackbot_bringup.robot_config import load_robot
+from unistackbot_bringup.robot_config import discover_robots, load_robot, resolve_file
 
 
 class RobotConfigTest(unittest.TestCase):
@@ -27,9 +31,20 @@ class RobotConfigTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
-        shutil.copytree(BRINGUP / 'config/robots/piper', self.root, dirs_exist_ok=True)
+        shutil.copytree(BRINGUP.parent / 'test/fixtures/real_udp_loopback', self.root, dirs_exist_ok=True)
         self.path = self.root / 'robot.yaml'
         self.spec = yaml.safe_load(self.path.read_text())
+        # Construct an external v1 manifest with an inactive peer.
+        self.spec['runtime']['default_backend'] = 'mock'
+        self.spec['description']['sim'] = 'arm.urdf'
+        self.spec['modes']['single']['internal'].update(
+            active=['piper_controller'], inactive=['piper_external_controller'])
+        controllers = self.root / 'controllers.yaml'
+        data = yaml.safe_load(controllers.read_text())
+        for host in ['piper_controller', 'piper_external_controller']:
+            data[host] = data['arm_controller']
+            data['controller_manager']['ros__parameters'][host] = {'type': 'unistackbot_controller/UnifiedController'}
+        controllers.write_text(yaml.safe_dump(data))
 
     def external(self, **kwargs):
         self.path.write_text(yaml.safe_dump(self.spec))
@@ -45,7 +60,7 @@ class RobotConfigTest(unittest.TestCase):
                         self.assertEqual(len(cfg.active), split_count if mode == 'split' else 1)
                         for host in cfg.active:
                             params = cfg.controllers[host]['ros__parameters']
-                            self.assertTrue(Path(params['private_config_path']).is_file())
+                            self.assertIn(host, cfg.private_configs)
                             external = algorithm_mode == 'external' or (
                                 name == 'r1_pro' and host in ('chassis_controller', 'whole_body_controller'))
                             self.assertEqual(params['algorithm'], 'external_algorithm_adapter'
@@ -116,15 +131,13 @@ class RobotConfigTest(unittest.TestCase):
         for robot in ('stationlite', 'r1_pro', 'g1'):
             with self.assertRaisesRegex(ValueError, '50%'):
                 load_robot(self.share, robot=robot, mode='split', execution_mode='inline_rt')
-        shutil.copytree(BRINGUP / 'config/robots/stationlite', self.root, dirs_exist_ok=True)
-        self.spec = yaml.safe_load(self.path.read_text())
-        self.spec['runtime'].update(execution_mode='inline_rt', inline_rt_budget_us=500)
-        cfg = self.external(mode='split')
+        site = self.root / 'site.yaml'
+        site.write_text('runtime: {inline_rt_budget_us: 500}')
+        cfg = load_robot(self.share, robot='stationlite', mode='split', runtime_profile='inline_rt', overlay=str(site))
         self.assertEqual(len(cfg.active), 2)
-        self.spec['modes']['split']['internal']['overrides'] = {
-            cfg.active[0]: {'inline_rt_budget_us': 501}}
+        site.write_text('runtime: {inline_rt_budget_us: 500}\ncontrollers: {left_arm_controller: {inline_rt_budget_us: 501}}')
         with self.assertRaisesRegex(ValueError, '50%'):
-            self.external(mode='split')
+            load_robot(self.share, robot='stationlite', mode='split', runtime_profile='inline_rt', overlay=str(site))
 
     def test_supervisor(self):
         self.assertFalse(self.external().use_supervisor)
@@ -199,16 +212,16 @@ class RobotConfigTest(unittest.TestCase):
                 claimed = []
                 for host in current.active:
                     params = current.controllers[host]['ros__parameters']
-                    names = params['command_resources']
+                    names = params['command_bindings']['resource']
                     claimed.extend(names)
                     obs = params['observation_bindings']
                     self.assertEqual(obs['resource'], names * 2)
                     self.assertEqual(obs['kind'], ['position'] * len(names) + ['velocity'] * len(names))
                     self.assertEqual(params['estop_policies'], ['hold_position'] * len(names))
-                    joints = yaml.safe_load(Path(params['private_config_path']).read_text())['joints']
+                    joints = current.private_configs[host]['joints']
                     if algorithm == 'external':
                         keys = ('min_pos', 'max_pos', 'max_vel')
-                        expected = limits
+                        expected = {n: limits[n] for n in names}
                     else:
                         keys = ('min', 'max', 'max_velocity')
                         expected = {n: limits[n] for n in names}
@@ -220,7 +233,7 @@ class RobotConfigTest(unittest.TestCase):
         self.assertEqual(cfg.active, ['left_arm_controller', 'right_arm_controller', 'torso_controller', 'chassis_controller'])
         self.assertEqual(cfg.inactive, ['whole_body_controller'])
         control = ET.parse(cfg.model.with_name('r1_pro.ros2_control.xacro'))
-        # Read the macro calls directly so this test also runs without ROS or xacro.
+        # Read the macro calls directly.
         macro = control.find(".//{*}macro[@name='r1_joint']")
         default = float(macro.get('params').split('vmax:=')[1])
         limits = {j.get('name'): (float(j.get('lo')), float(j.get('hi')), float(j.get('vmax', default)))
@@ -244,7 +257,7 @@ class RobotConfigTest(unittest.TestCase):
                 split.extend(names)
             else:
                 self.assertCountEqual(names, limits.keys())
-            private = yaml.safe_load(Path(params['private_config_path']).read_text())
+            private = cfg.private_configs[host]
             self.assertCountEqual(names, private['joints'].keys())
             keys = (('min', 'max', 'max_velocity') if params['algorithm'] == 'joint_position_adapter'
                     else ('min_pos', 'max_pos', 'max_vel'))
@@ -252,10 +265,116 @@ class RobotConfigTest(unittest.TestCase):
                 drive = name.startswith('wheel_motor')
                 self.assertEqual(channel, 'velocity' if drive else 'position')
                 self.assertEqual(policy, 'zero_velocity' if drive else 'hold_position')
-                self.assertEqual(tuple(private['joints'][name][k] for k in keys), limits[name])
+                # URDF exports round R1 position bounds to eight decimal places.
+                for value, expected in zip((private['joints'][name][k] for k in keys), limits[name]):
+                    self.assertAlmostEqual(value, expected, delta=1e-8)
                 actuator = actuators[name]
                 self.assertEqual((actuator.tag, actuator.get('joint')), (channel, name))
                 lo, hi, vel = limits[name]
                 self.assertEqual(tuple(map(float, actuator.get('ctrlrange').split())),
                                  (-vel, vel) if drive else (lo, hi))
         self.assertCountEqual(split, limits.keys())
+
+    def test_sources(self):
+        self.assertTrue({'piper', 'g1', 'stationlite', 'r1_pro'} <= discover_robots(self.share).keys())
+        def missing(name):
+            raise LookupError(name)
+        fake = self.root / 'share/test_package/preset.yaml'
+        fake.parent.mkdir(parents=True)
+        fake.touch()
+        for env in ('COLCON_PREFIX_PATH', 'CMAKE_PREFIX_PATH', 'AMENT_PREFIX_PATH'):
+            with patch.dict(os.environ, {env: str(self.root)}, clear=True):
+                self.assertEqual(resolve_file('package://test_package/preset.yaml', self.root, missing), fake)
+        with patch.dict(os.environ, {}, clear=True):
+            path = resolve_file('package://unistackbot_bus/config/templates/canfd.yaml', self.root, missing)
+            self.assertEqual(yaml.safe_load(path.read_text())['bus']['type'], 'canfd')
+        with self.assertRaises(ValueError):
+            resolve_file('package://bad/../config', self.root, missing)
+
+    def site(self, **patches):
+        path = self.root / 'site.yaml'
+        path.write_text(yaml.safe_dump(patches))
+        return str(path)
+
+    def test_limit_guards(self):
+        base = load_robot(self.share, robot='piper')
+        def compile_with(xml=base.urdf_xml, **limit):
+            return load_robot(self.share, robot='piper', urdf_xml=xml,
+                              overlay=self.site(hardware={'limits': {'joint1': limit}}))
+        for limits in [dict(min=-4), dict(max=4), dict(max_velocity=6), dict(max_velocity=0),
+                       dict(min=1, max=0), dict(allow_exceed_urdf='true', max=4)]:
+            with self.assertRaises(ValueError):
+                compile_with(**limits)
+        self.assertEqual(compile_with(max=4, allow_exceed_urdf=True).limits['joint1']['max'], 4)
+        self.assertEqual(compile_with(max=1).private_configs['piper_controller']['joints']['joint1']['max'], 1)
+        for key, field in [('lower', 'min'), ('upper', 'max'), ('velocity', 'max_velocity')]:
+            root = ET.fromstring(base.urdf_xml)
+            del root.find("joint[@name='joint1']/limit").attrib[key]
+            xml = ET.tostring(root)
+            with self.assertRaisesRegex(ValueError, field):
+                compile_with(xml)
+            compile_with(xml, **{field: base.limits['joint1'][field]})
+
+    def test_overlay_and_sensors(self):
+        base = load_robot(self.share, robot='stationlite')
+        root = ET.fromstring(base.urdf_xml)
+        imu = ET.SubElement(root.find('ros2_control'), 'sensor', name='imu')
+        ET.SubElement(imu, 'state_interface', name='angular_velocity.z')
+        site = self.site(runtime=dict(update_rate_hz=250, default_mode='split', stream_default_ttl_ms=80,
+                                      supervisor=dict(enabled=True, publish_hz=10, host_timeout_s=2,
+                                                      joint_state_timeout_s=3)),
+                         controllers={'left_arm_controller': dict(observe_sensors=['imu'], dt_s=0.003)},
+                         sensors={'imu': dict(unit='rad_per_s', kind='velocity', optional=True,
+                                              interfaces=['angular_velocity.z', 'missing'])})
+        cfg = load_robot(self.share, robot='stationlite', overlay=site, urdf_xml=ET.tostring(root))
+        self.assertEqual(len(cfg.active), 2)
+        left, right = [cfg.controllers[h]['ros__parameters'] for h in cfg.active]
+        self.assertEqual((left['dt_s'], right['dt_s'], left['stream_default_ttl_ms']), (0.003, 0.004, 80))
+        self.assertEqual(left['observation_bindings']['interface'][-1], 'angular_velocity.z')
+        self.assertTrue(cfg.use_supervisor)
+        self.assertEqual(cfg.supervisor_params, dict(publish_hz=10., host_silent_timeout_s=2., js_dropout_timeout_s=3.))
+
+    def test_third_party(self):
+        profile = self.root / 'custom.yaml'
+        profile.write_text('schema: unistackbot.algorithm_profile/1\nalgorithm: /tmp/custom.so\nparams: {gain: 4}')
+        cfg = load_robot(self.share, robot='g1', algorithm_profile=str(profile))
+        self.assertEqual(cfg.private_configs['whole_body_controller'], {'gain': 4})
+        self.assertIn(str(profile), cfg.loaded_files)
+
+    def test_real_template(self):
+        hw = self.root / 'hardware.yaml'
+        hw.write_text('schema: unistackbot.hardware/1\nextends: package://unistackbot_bus/config/templates/serial.yaml')
+        xml = load_robot(self.share, robot='piper').urdf_xml.replace(
+            'unistackbot_sim_control/SimControlHardware', 'unistackbot_robot_system/RobotSystem')
+        cfg = load_robot(self.share, robot='piper', backend='real', real_description=str(self.root/'arm.urdf'),
+                         hardware_profile=str(hw), urdf_xml=xml)
+        control = ET.fromstring(cfg.urdf_xml).find('ros2_control')
+        self.assertEqual(control.findtext("hardware/param[@name='bus']"), 'serial')
+        self.assertEqual(control.findtext("joint/param[@name='disabled_policy']"), 'hold_position')
+
+    def test_dump(self):
+        result = subprocess.check_output([sys.executable, str(BRINGUP / 'scripts/dump_robot_config.py'),
+                                          '--robot', 'g1', '--runtime-profile', 'inline_rt', '--format', 'json'])
+        report = json.loads(result)
+        self.assertEqual(len(report['private_configs']['whole_body_controller']['joints']), 29)
+        self.assertIn('controller_manager', report['controllers'])
+        self.assertEqual(report['validation']['limits'], 'passed')
+
+    def test_duplicate_and_single_expansion(self):
+        import xacro
+        for name in ('a', 'b'):
+            directory = self.root / 'share' / name / 'robots/sample'
+            directory.mkdir(parents=True)
+            (directory / 'robot.yaml').touch()
+        with patch('ament_index_python.resources.get_resources', return_value={'a': self.root, 'b': self.root}):
+            with self.assertRaisesRegex(ValueError, 'duplicate robot'):
+                discover_robots()
+        with patch.object(xacro, 'process_file', wraps=xacro.process_file) as expand:
+            cfg = load_robot(self.share, robot='stationlite', backend='gz', output_dir=self.root)
+            expand.assert_called_once()
+        params = cfg.write_parameters(self.root)
+        self.assertEqual(ET.fromstring(cfg.urdf_xml).findtext('gazebo/plugin/parameters'), str(params))
+        self.assertEqual(yaml.safe_load(params.read_text()), cfg.controllers)
+        for host in cfg.private_configs:
+            private = Path(cfg.controllers[host]['ros__parameters']['private_config_path'])
+            self.assertEqual(yaml.safe_load(private.read_text()), cfg.private_configs[host])

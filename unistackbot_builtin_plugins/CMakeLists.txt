@@ -32,3 +32,5 @@ endif()
 install(EXPORT ${PROJECT_NAME}Targets FILE ${PROJECT_NAME}Config.cmake
   NAMESPACE ${PROJECT_NAME}:: DESTINATION lib/cmake/${PROJECT_NAME})
 install(FILES package.xml DESTINATION share/${PROJECT_NAME})
+
+install(DIRECTORY config DESTINATION share/${PROJECT_NAME})

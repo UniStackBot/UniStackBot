@@ -187,7 +187,9 @@ class Robot(Checks):
 def gazebo(path):
     doc = ET.parse(path)
     assert doc.findtext('ros2_control/hardware/plugin') == 'gz_ros2_control/GazeboSimSystem'
-    assert doc.findtext("gazebo/plugin[@filename='gz_ros2_control-system']/parameters")
+    expected = Path(path).parent / 'generated/controllers.yaml'
+    assert expected.is_file()
+    assert doc.findtext("gazebo/plugin[@filename='gz_ros2_control-system']/parameters") == str(expected)
     joints = doc.findall('ros2_control/joint')
     assert len(joints) == 24 and {j.get('name') for j in doc.findall('joint')} >= set(ALL)
     assert {j.get('name') + '/' + c.get('name') for j in joints

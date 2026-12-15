@@ -1,0 +1,5 @@
+schema: unistackbot.runtime/1
+extends: default.yaml
+execution_mode: inline_rt
+inline_rt_overrun_policy: latch_hold
+inline_rt_max_consecutive_overruns: 3
