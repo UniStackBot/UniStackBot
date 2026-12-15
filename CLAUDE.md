@@ -1,6 +1,6 @@
 # CLAUDE.md — UniStackBot 唯一权威开发入口
 
-统一宿主配置维护于 `unistackbot_bringup/config/robots/<robot>/`。接入新机型时用 `unistackbot.robot/1` 声明模型、模式和运行默认值。对外 ROS 行为以[现役接口手册](docs/architecture/interfaces/external_ros_api.md)为准。
+统一宿主配置维护于描述包 `robots/<robot>/`。主框架只维护运行时与内置插件预设。保留 robot/1 兼容，新机型按[配置手册](docs/guides/controller_config_guide.md)用 `unistackbot.robot/2` 声明模型、模式和运行默认值。对外 ROS 行为以[现役接口手册](docs/architecture/interfaces/external_ros_api.md)为准。
 
 > 后续新会话只需先读本文件，即可掌握全仓架构、边界铁律、构建测试命令、分支状态与协作方式。
 
@@ -44,7 +44,7 @@
 - **控制、描述与编排**：
   - `unistackbot_controller`：`UnifiedController` + `AlgorithmRuntime`（独立零 ROS 目标 `unistackbot_algorithm_runtime`，支持异步三槽交接与同步步进）、检测到 FK 库时可选的只读末端广播器 `ee_state_broadcaster` 与插件准入工具 `qualify_algorithm_plugin`。关节反馈使用标准 `joint_state_broadcaster`；
   - `unistackbot_description`：仓内参考机型 `arms/{piper,stationlite}`、`mobile_manipulators/r1_pro` 与 `humanoids/g1`。G1 默认全身合一，五域验收显式传 `mode:=split`。**本仓不内置 MOS URDF/mesh**；
-  - `unistackbot_bringup`：整机唯一入口 `robot.launch.py`，按 `config/robots/<robot>/` 或仓外 `config:=` 装配。保留 `supervisor_node` 与通用 `deploy/2` 装配器 `recipe_assembly.py` / `deploy_assemble.py`；
+  - `unistackbot_bringup`：整机唯一入口 `robot.launch.py`，按 `unistackbot_robots` 资源索引 或仓外 `config:=` 装配。保留 `supervisor_node` 与通用 `deploy/2` 装配器 `recipe_assembly.py` / `deploy_assemble.py`；
   - `unistackbot_moveit_config`（历史试点，尚未接入统一宿主）、`unistackbot_demo`（提供 `demo_host_client.py`、`demo_joint_stream.py` 与 `demo_external_algorithm.py`）、`unistackbot_tool`（MCAP 录制 `record_verify.sh` v1.3，自动发现活跃 `UnifiedController` 话题）。
 - **真机总线与硬件抽象（零 ROS 底层 + 单一 ROS 组合根）**：
   - `unistackbot_protocol`、`unistackbot_statemachine`、`unistackbot_bus`（`MasterBase` + 工厂）；

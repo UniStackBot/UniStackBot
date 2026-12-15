@@ -1,79 +1,167 @@
-# 配置 UnifiedController
+# 跨仓机器人配置手册
 
-完整字段、默认值与错误码见[对外 ROS API](../architecture/interfaces/external_ros_api.md)。直接跑通一份仓外配置请看[上手手册](getting_started.md)。
+启动前先运行 `ros2 run unistackbot_bringup dump_robot_config.py --robot piper`。输出包含控制器参数、插件私有数据、限位和来源。它与 [robot.launch.py](../../unistackbot_bringup/launch/robot.launch.py) 共用[编译器](../../unistackbot_bringup/unistackbot_bringup/robot_config.py)，无需启动控制器或连接总线。
 
-## 三层配置
+## 配置归属和合并
 
-| 文件 | 职责 |
-|---|---|
-| robot.yaml | 机型、描述文件、后端、模式、活动和待命宿主、共享运行参数 |
-| controllers.yaml | controller_manager 注册、每个宿主的资源、观测、算法和保护参数 |
-| algorithms/*.yaml | 插件私有参数。内置样例也可直接放在机型目录中 |
+|维护方与文件|负责|不应写入|
+|---|---|---|
+|机器人团队，[机型清单](https://github.com/UniStackBot/unistackbot_robots/tree/unistackbot_22.04/unistackbot_description/robots) 下的 `<robot>/robot.yaml`|描述入口、资源、控制器、模式、预设引用|重复的 URDF 限位、现场地址|
+|驱动团队，[总线模板](https://github.com/UniStackBot/unistackbot_hardware/tree/unistackbot_22.04/bus/config/templates)；产品团队，`hardware/<profile>.yaml`|真实总线、单机差异、全后端软限位|控制器拓扑、未实现的标定字段|
+|算法作者，[算法预设](../../unistackbot_builtin_plugins/config) 或插件包自己的 config 目录|插件名、注入策略、私有参数|总线和控制频率|
+|框架团队，[运行预设](../../unistackbot_bringup/config/runtime)|频率、执行方式、监控、记录|机型名称、关节列表|
+|部署人员，仓外 `overlay.yaml`|台架或现场差量|复制整份机型清单、改写 schema|
 
-路径以 robot.yaml 所在目录为基准，也可使用绝对路径或 package://。下例为单宿主清单，需要匹配的模型和控制器文件。
+生效顺序从低到高为 **URDF → runtime 预设 → robot.yaml → 算法预设 → hardware → overlay → CLI**。各层只影响自己负责的字段。编译器先读清单与现场选择，再定位预设，用同一份 XML 提取硬限位并生成节点描述。覆盖字典递归合并，列表整体替换。最后校验有效值，CLI 也受门禁约束。`loaded_files` 记录配置来源及模型和 xacro 包含文件，同路径只列一次。
 
-```yaml
-schema: unistackbot.robot/1
-robot: my_robot
-description:
-  sim: urdf/robot.xacro
-controllers_file: controllers.yaml
-modes:
-  single:
+`robot:=` 发现 ament 资源 `unistackbot_robots` 下各包的 `robots/*/robot.yaml`，同名冲突拒绝启动。`config:=` 优先，直接指定仓外文件。相对路径以机型清单目录为准，`extends` 相对当前预设，命令行 `config` 和 `overlay` 相对工作目录。`package://包名/路径` 依次查 ament、`COLCON_PREFIX_PATH` / `CMAKE_PREFIX_PATH` / `AMENT_PREFIX_PATH` 的 share 目录、工作区源码。纯 CMake 包也可用。引用的 profile 可用 `extends` 继承同 schema 文件，循环会报错。
+
+下表中 `[]` 表示列表，星号代替资源、组、控制器或模式的名字。编译器消费的字段通过生成的 ROS 参数、模型 XML 或私有文件传递给对应组件。
+
+## unistackbot.robot/2
+
+|路径|类型与默认值|校验和用途|消费者|
+|---|---|---|---|
+|schema / robot|字符串，必填|固定版本 / 非空机型名，与发现目录同名|编译器、Gazebo|
+|description.sim / real|路径，按后端必填|mock、mujoco、gz 共用 sim，real 可由 `real_description:=` 指定，必须选择 RobotSystem|xacro、robot_state_publisher|
+|groups.*|字符串[]，必填|非空，关节存在且不重复，顺序决定命令排列|UnifiedController|
+|defaults.channel|字符串，position|position、velocity、effort|command_bindings|
+|defaults.observations|字符串[]，位置和速度|position、velocity、effort 按此固定顺序按类展开，单位取自关节类型|observation_bindings|
+|defaults.estop_policy|字符串，hold_position|另可选 zero_velocity、zero_effort、delegate_to_algorithm，需与部件及插件匹配|estop_policies|
+|resource_overrides.*|字典，空|使用与 defaults 相同的三个字段，只覆盖指定资源|UnifiedController|
+|sensors.*.interfaces|字符串[]，引用时必填|对应 ros2_control sensor 下的 state_interface 名|observation_bindings.interface|
+|sensors.*.optional|布尔，false|缺接口时默认拒启，true 跳过缺少的项|编译器|
+|sensors.*.kind / unit|字符串，raw / raw|position、velocity、effort、discrete、raw / rad、metre、rad_per_s、metre_per_s、nm、newton、count、raw|UnifiedController 观测绑定|
+|controllers.*.groups|字符串[]，必填|引用已有组，同一控制器内资源不可重复|UnifiedController|
+|controllers.*.observe_sensors|字符串[]，空|引用 sensors，附加到关节观测之后|UnifiedController|
+|controllers.*.dt_s|正数，1/update_rate_hz|秒，显式值覆盖自动推导|AlgorithmRuntime|
+|controllers.*.inline_rt_budget_us|整数，继承运行参数|逐控制器覆盖，共用活跃预算上限|UnifiedController|
+|controllers.*.algorithm_config|预设文件路径，默认继承|优先于 by_controller 和 default|算法加载器|
+|modes.*.active|字符串[]，必填|非空，活动控制器不得重复认领资源，其余自动待命|controller_manager spawner|
+|modes.*.by_algorithm.*|字符串[]，默认沿用 active|按算法方案切换活跃集，见 Piper|spawner|
+|profiles.runtime / hardware|字符串，各为 default|短名对应 runtime/ 或机型 hardware/ 下同名 YAML，也可给路径|编译器|
+|profiles.algorithms.*|文件路径或字典，必填|按 `algorithm_profile` 选择，缺省用 `algorithm_mode` 的 internal 或 external|算法加载器|
+|profiles.algorithms.*.default / by_controller.*|路径 / 控制器到路径的映射|混用时按控制器优先，其余用 default，见 R1 Pro|算法加载器|
+|runtime|字典，默认空|覆盖运行预设，字段见下表|编译器及各节点|
+
+## unistackbot.hardware/1
+
+|路径|类型与默认值|校验和用途|消费者|
+|---|---|---|---|
+|schema / extends|固定版本必填 / 可选路径|例如 `package://unistackbot_bus/config/templates/udp_board.yaml`|编译器|
+|limits.*.min / max|数值，URDF lower / upper|非连续关节缺值必须补齐，min < max，默认只收紧|内置插件|
+|limits.*.max_velocity|正数，URDF velocity|缺失、无效且未补齐则拒启，有效硬限速不得放宽|内置插件|
+|limits.*.max_effort|非负数，URDF effort 或 0|effort 通道使用，其他通道注入 0|外部适配器|
+|limits.*.max_step_delta|正数，继承算法预设|按关节覆盖单拍步长|外部适配器|
+|allow_exceed_urdf / limits.*.allow_exceed_urdf|布尔，false，逐轴优先|显式 true 允许超出硬范围，仍须有限且上下界有序。部署前须复核机械约束|编译器|
+|bus.type / endpoint|字符串，未设置保留模型|对应 bus 工厂键 canfd、serial、udp 及驱动端点，模板地址必须按现场替换|RobotSystem|
+|robot_system.export_bus_state|布尔，未设置保留模型，驱动默认 false|写入硬件同名参数|RobotSystem|
+|robot_system.disabled_hold_policy|字符串，未设置沿用驱动|hold_position 或 stop，填入尚未声明 disabled_policy 的关节。与控制器急停策略独立|总线装配器|
+|xacro_args.*|标量字典，空|实机模型声明的 xacro 参数，控制后端选择由启动器保留|xacro|
+
+`limits` 对所有后端生效。revolute 和 continuous 使用弧度，prismatic 使用米。连续轮没有位置硬挡，适配器需要有限的占位边界，编译器用 ±1e12，驱动轮采用 velocity 通道。总线、robot_system、xacro_args 仅用于 real。总线覆盖要求模型中唯一的 RobotSystem。真实模型仍负责驱动所需的协议、节点和接口声明。
+
+## unistackbot.algorithm_profile/1
+
+|路径|类型与默认值|校验和用途|消费者|
+|---|---|---|---|
+|schema / extends|固定版本必填 / 可选路径|同版本继承|编译器|
+|algorithm|字符串，必填|内置短名、可信插件库绝对路径或路径加 `::导出名`|dlopen 加载器|
+|limits_injection|枚举，none|none 原样传递 params；joint_position_v1 生成 unit、min、max、max_velocity；external_adapter_v1 生成 min_pos、max_pos、max_vel、max_effort、max_step_delta|编译器|
+|params|字典，空|每个控制器只注入所认领关节。none 时插件须自行落实限位|插件 configure|
+|params.otg.max_acceleration / max_jerk / max_target_jump|正数，内置预设 2 / 10 / 0.05|加速度、加加速度、目标跳变|joint_position_adapter|
+|params.cmd_timeout_s|正数，0.25|断流超时秒数|external_algorithm_adapter|
+|params.default_max_step_delta|正数，0.002|编译时展开为逐轴 max_step_delta，私有文件不留此键|编译器、external_algorithm_adapter|
+
+## unistackbot.runtime/1
+
+|路径|类型与默认值|校验和用途|消费者|
+|---|---|---|---|
+|schema / extends|固定版本必填 / 可选路径|自定义预设可继承 default.yaml|编译器|
+|default_mode / default_backend|字符串，single / mock|已声明模式 / mock、mujoco、gz、real，CLI 优先|启动器|
+|update_rate_hz|正整数，默认预设 500|控制周期基准|controller_manager|
+|state_publish_rate_hz|数值，50|大于 0，不超过 500|UnifiedController|
+|stream_default_ttl_ms|正整数，500|流式命令缺省有效期|UnifiedController|
+|estop_topic|字符串，/robot/emergency_stop|广播急停订阅名|UnifiedController|
+|health_source_mode|枚举，按后端|mock、real 默认 strict，物理仿真默认 derived_from_host_clock|UnifiedController|
+|execution_mode|枚举，async_worker|另可选 inline_rt，须先验证插件实时性|AlgorithmRuntime|
+|inline_rt_budget_us|非负整数，默认半个 dt_s|活跃 inline_rt 总预算不得超过 CM 周期 50%，分域须显式分摊|编译器、UnifiedController|
+|inline_rt_max_consecutive_overruns|正整数，3|连续超时阈值|UnifiedController|
+|inline_rt_overrun_policy|枚举，latch_hold|可选 warn_only|UnifiedController|
+|flight_recorder.enabled / lock_memory|布尔，均 false|启用录制 / 请求锁内存|FlightRecorder|
+|flight_recorder.capacity / post_trigger_frames|正整数 / 非负整数，4096 / 250|环容量和触发后帧数，debug_flight 预设为 2048 / 150|FlightRecorder|
+|flight_recorder.output_dir|非空字符串，/tmp/unistackbot_flight_recorder|MCAP 文件目录|FlightRecorder|
+|supervisor.enabled|布尔，false|debug_flight 开启，CLI use_supervisor 优先|启动器|
+|supervisor.publish_hz|正数，50|状态汇聚频率|supervisor_node|
+|supervisor.host_timeout_s / joint_state_timeout_s|正数，各 1 秒|映射为 host_silent_timeout_s / js_dropout_timeout_s|supervisor_node|
+
+## 四个操作示例
+
+### 1. 注册新机器人
+
+在自己的 ament_cmake 描述包根目录复制一份已安装的示例，保留对原几何包的依赖，随后逐步换成自己的模型和分组。
+
+```bash
+mkdir -p robots
+cp -r "$(ros2 pkg prefix --share unistackbot_description)/robots/piper" robots/lab_arm
+sed -i 's/^robot: piper$/robot: lab_arm/' robots/lab_arm/robot.yaml
+ros2 run unistackbot_bringup dump_robot_config.py --config "$PWD/robots/lab_arm/robot.yaml"
+```
+
+在 `ament_package()` 前加入以下两行，重新构建并加载工作区后用 `robot:=lab_arm` 启动。
+
+```cmake
+install(DIRECTORY robots DESTINATION share/${PROJECT_NAME})
+ament_index_register_resource("unistackbot_robots")
+```
+
+### 2. 只给左臂挂载第三方 AlgorithmBase 插件
+
+将绝对路径替换为已准入的库，按插件契约填写 params。其余域保留原方案。
+
+```bash
+cat >/tmp/left.yaml <<'YAML'
+schema: unistackbot.algorithm_profile/1
+algorithm: /opt/lab/lib/libarm.so
+limits_injection: none
+params: {gain: 1.0}
+YAML
+cat >/tmp/mixed.yaml <<'YAML'
+profiles:
+  algorithms:
     internal:
-      active: [arm_controller]
-      inactive: []
+      by_controller: {left_arm_controller: /tmp/left.yaml}
+YAML
+ros2 run unistackbot_bringup dump_robot_config.py --robot r1_pro --mode split --overlay /tmp/mixed.yaml
+```
+
+### 3. 台架差量
+
+overlay 直接写 robot/2 差量，可另用 `hardware` 和 `algorithms.<控制器名>` 修改硬件和算法预设。下面只降低第一轴限速并打开诊断。
+
+```bash
+cat >/tmp/site.yaml <<'YAML'
+hardware:
+  limits:
+    joint1: {max_velocity: 0.5}
 runtime:
-  default_backend: mock
-  update_rate_hz: 500
-  state_publish_rate_hz: 50.0
-  execution_mode: async_worker
-  supervisor: true
-  flight_recorder:
-    enabled: true
-    capacity: 4096
-    post_trigger_frames: 250
-    output_dir: /tmp/my_robot_flights
+  supervisor: {enabled: true, publish_hz: 20}
+  flight_recorder: {enabled: true, capacity: 2048, post_trigger_frames: 150}
+YAML
+ros2 launch unistackbot_bringup robot.launch.py robot:=piper backend:=mock overlay:=/tmp/site.yaml
 ```
 
-启动时按 mode 和 algorithm_mode 选择 modes 下的组合。使用 split 或 external 前必须声明对应组合。active 和 inactive 中名称必须唯一，均须在 controller_manager 注册。模式内 overrides 只能覆盖已列出的宿主。支持覆盖的参数按控制器默认值、runtime、模式内宿主 overrides、显式 CLI 的顺序生效。flight_recorder 按字段合并。use_supervisor 覆盖 runtime.supervisor，默认关闭。
+### 4. 审计预算和生成文件
 
-## 从单关节核对通道
-
-以下片段假设实际模型提供 joint1 的位置命令与位置、速度反馈。完整多轴配置见 [Piper](../../unistackbot_bringup/config/robots/piper/controllers.yaml)。
-
-```yaml
-controller_manager:
-  ros__parameters:
-    update_rate: 500
-    joint_state_broadcaster:
-      type: joint_state_broadcaster/JointStateBroadcaster
-    arm_controller:
-      type: unistackbot_controller/UnifiedController
-arm_controller:
-  ros__parameters:
-    algorithm: joint_position_adapter
-    private_config_path: algorithms/joint_algorithm.yaml
-    dt_s: 0.002
-    command_bindings:
-      resource: [joint1]
-      channel: [position]
-    observation_bindings:
-      resource: [joint1, joint1]
-      kind: [position, velocity]
-      unit: [rad, rad_per_s]
-    estop_policies: [hold_position]
+```bash
+echo 'runtime: {inline_rt_budget_us: 200}' >/tmp/split.yaml
+ros2 run unistackbot_bringup dump_robot_config.py --robot g1 --mode split --runtime-profile inline_rt --overlay /tmp/split.yaml --format json
+out=$(mktemp -d)
+ros2 run unistackbot_bringup dump_robot_config.py --robot piper --output-dir "$out/params" > "$out/audit.yaml"
 ```
 
-- 命令 resource、channel 等长，按索引配对。可重复资源名来绑定不同通道，同一资源与通道组合只能出现一次。单通道可参考 Piper 的 command_resources 简写。
-- 观测 resource、kind、unit 等长。可选 interface 指定实际接口名，省略时使用 kind。非关节分量见[传感器示例](sim2real_backend_guide.md#接入非关节传感器)。mock 和 real 默认 strict，物理仿真默认 derived_from_host_clock。
-- 实际参数名为 `estop_policies`。按命令资源首次出现的顺序去重，每资源一个策略。hold_position、zero_velocity、zero_effort 分别要求对应通道，省略时依上述顺序选择可用项。delegate_to_algorithm 要求插件提供停止和保持行为。参见 [R1 Pro 混合通道](../../unistackbot_bringup/config/robots/r1_pro/controllers.yaml)。
-- joint_position_adapter 的 [joints 表](../../unistackbot_bringup/config/robots/piper/joint_algorithm.yaml)按关节配置单位、范围及最大速度。external_algorithm_adapter 的[私有配置](../../unistackbot_bringup/config/robots/piper/external_algorithm.yaml)还要核对 cmd_timeout_s、通道幅值和 max_step_delta。替换插件时同步更换配置文件。
+先核对 `loaded_files`、`active` 和 `validation`，再查 `controllers` 的 dt_s、`limits` 和 `private_configs`。G1 五个域各 200 微秒合计 1000 微秒。仅打印时私有路径是相对文件名。`--output-dir` 必须指向新目录，导出供插件准入使用的完整参数文件。审计不会加载插件或验证实机连通性。
 
-## 周期与保护预算
+## 旧清单
 
-500 Hz 的 dt_s 为 0.002 s。update_rate_hz 会覆盖管理器频率，变更后须同步核对每个宿主的 dt_s。state_publish_rate_hz 独立控制状态发布，范围为大于 0 且不超过 500 Hz。
-
-默认 async_worker。通过[插件准入](writing_control_algorithm_plugin.md)后可设置 execution_mode 为 inline_rt。inline_rt_budget_us 默认为半个 dt_s 取整，显式 0 会关闭超时判定。500 Hz 下单个宿主默认 1000 µs，两个同时活跃的宿主可各分 500 µs。总和超过管理器周期的 50% 将拒绝启动。切换前也要核算目标组合。连续超时阈值由 inline_rt_max_consecutive_overruns 控制，inline_rt_overrun_policy 可选 latch_hold 或 warn_only，后者仅告警。
-
-开启 flight_recorder 后每个宿主预分配双环。post_trigger_frames 不超过单环容量的一半。确保输出目录可写，按实际周期换算窗口长度。启用 supervisor 后检查 /supervisor/alerts 和宿主 state，区分反馈失鲜、宿主超时和总线状态。急停解除必须先逐宿主撤除激活态，再 recover。
+`unistackbot.robot/1` 仍可用 `config:=`，保留 `controllers_file`、`modes.<模式>.<算法>.active/inactive/overrides`、布尔 `runtime.supervisor` 和独立私有文件。参见 [UDP 环回](../../test/fixtures/real_udp_loopback/robot.yaml) 与[插件样板](../../templates/external_algorithm_plugin/test/robot.yaml)。旧版保留显式绑定和原有限位来源。迁移时先对照两个版本的控制器顺序、观测单位和急停策略，再切换到生成的参数。

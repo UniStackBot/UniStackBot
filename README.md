@@ -265,7 +265,9 @@ ros2 run unistackbot_demo demo_external_algorithm.py --controller piper_external
 | `unistackbot_demo` | 单次命令、连续弧度流与外部闭环示例 |
 | `unistackbot_tool` | MCAP 录制与数据分析工具 |
 
-仓内四款机型（`piper`、`stationlite`、`r1_pro`、`g1`）各自维护一份 `robots/<robot>/robot.yaml`。仓外产品可用 `ros2 launch unistackbot_bringup robot.launch.py config:=/path/to/robot.yaml` 加载自有模型与宿主配置。完整字段、QoS、错误码及可运行的配置示例见[对外 ROS 接口手册](docs/architecture/interfaces/external_ros_api.md)。
+[跨仓配置手册](docs/guides/controller_config_guide.md)说明各层参数及生效范围。运行 `ros2 run unistackbot_bringup dump_robot_config.py --robot piper` 可在启动前核验资源、限位与配置来源。
+
+[机器人仓](https://github.com/UniStackBot/unistackbot_robots/tree/unistackbot_22.04/unistackbot_description/robots)的四款机型（`piper`、`stationlite`、`r1_pro`、`g1`）各自维护一份 `robots/<robot>/robot.yaml`。仓外产品可用 `ros2 launch unistackbot_bringup robot.launch.py config:=/path/to/robot.yaml` 加载自有模型与宿主配置。完整字段、QoS、错误码及可运行的配置示例见[对外 ROS 接口手册](docs/architecture/interfaces/external_ros_api.md)。
 
 ## 开发文档
 

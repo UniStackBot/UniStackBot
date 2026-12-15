@@ -6,16 +6,16 @@
 
 | 机型 | 参考点 |
 |---|---|
-| [Piper](../../unistackbot_bringup/config/robots/piper/) | 单臂、夹爪、mimic 与内外宿主 |
-| [StationLite](../../unistackbot_bringup/config/robots/stationlite/) | 双臂分域与合一切换 |
-| [R1 Pro](../../unistackbot_bringup/config/robots/r1_pro/) | 轮式底盘与多通道、逐资源停止 |
-| [G1](../../unistackbot_bringup/config/robots/g1/) | 双足人形五域与全身切换、29 轴限位对账 |
+| [Piper](https://github.com/UniStackBot/unistackbot_robots/tree/unistackbot_22.04/unistackbot_description/robots/piper/) | 单臂、夹爪、mimic 与内外宿主 |
+| [StationLite](https://github.com/UniStackBot/unistackbot_robots/tree/unistackbot_22.04/unistackbot_description/robots/stationlite/) | 双臂分域与合一切换 |
+| [R1 Pro](https://github.com/UniStackBot/unistackbot_robots/tree/unistackbot_22.04/unistackbot_description/robots/r1_pro/) | 轮式底盘与多通道、逐资源停止 |
+| [G1](https://github.com/UniStackBot/unistackbot_robots/tree/unistackbot_22.04/unistackbot_description/robots/g1/) | 双足人形五域与全身切换、29 轴限位对账 |
 
-仓外开发用绝对路径 `config:=`。需要随框架发布时，配置放入 `unistackbot_bringup/config/robots/<robot>/robot.yaml`，模型放入已安装的描述包。清单用 package:// 指向实际形态目录，重新构建、加载安装环境后用 `robot:=` 选择机型。无需在启动文件加机型分支。
+仓外开发用绝对路径 `config:=`。将 `robots/<robot>/robot.yaml` 与模型一同安装到描述包，注册 `unistackbot_robots` 资源。清单用 package:// 指向实际形态目录，重新构建、加载安装环境后用 `robot:=` 选择机型。无需在启动文件加机型分支。
 
 ## 2. 建立模型和资源清单
 
-将自有模型入口放入 urdf/robot.xacro，核对相对 include、网格 URI、惯量、坐标轴和限位。入口接受 use_ros2_control、use_gazebo 两个参数。从仓库根目录运行以下检查。
+将自有模型入口放入 urdf/robot.xacro 并修改 description.sim，核对相对 include、网格 URI、惯量、坐标轴和限位。入口接受 use_ros2_control、use_gazebo 两个参数。从仓库根目录运行以下检查。
 
 ```bash
 xacro "$cfg/urdf/robot.xacro" use_ros2_control:=false use_gazebo:=false > "$cfg/robot.urdf"
@@ -26,9 +26,9 @@ python3 unistackbot_tool/scripts/robot_dissect.py "$cfg/robot.urdf"
 
 ## 3. 连接宿主
 
-1. 在 robot.yaml 填写机型名、description.sim、controllers_file、modes 和 runtime。顶层 schema 使用 unistackbot.robot/1。
+1. 在 robot.yaml 填写机型名、description.sim、groups、controllers、profiles、modes 和 runtime。顶层 schema 使用 unistackbot.robot/2。
 2. 根据[配置指南](controller_config_guide.md)登记宿主，逐项对齐命令通道和观测。严格健康模式要求资源提供 feedback_valid 与 feedback_stamp。
-3. 在 algorithms/ 下填写限位、最大速度、单拍步长或断流超时。核对模型、算法文件和物理后端执行器的名称、单位与范围。为各宿主分别选择急停策略。
+3. 在 hardware/default.yaml 收紧限位和速度，按需设置步长。在插件预设中设置断流超时。核对模型、算法文件和物理后端执行器的名称、单位与范围。为各宿主分别选择急停策略。
 4. 单独加载 mock，先观察，后在限位内发送小目标。以下命令最后三行在第二个终端运行。
 
 ```bash
@@ -42,4 +42,4 @@ ros2 topic echo /joint_states --once
 
 ## 4. 更换后端
 
-为 MuJoCo 配好刚体、关节和执行器，Gazebo 分支使用当前分层 controllers.yaml。分别展开 use_gazebo:=mujoco 和 use_gazebo:=ign 检查插件和资源，再切换启动参数。真机另备 description.real 与总线装配，先通过环回验证。详见[后端、传感器与真机验证](sim2real_backend_guide.md)。
+为 MuJoCo 配好刚体、关节和执行器，Gazebo 分支使用 controllers_file 接收动态生成的参数文件。分别展开 use_gazebo:=mujoco 和 use_gazebo:=ign 检查插件和资源，再切换启动参数。真机另备 description.real 与总线装配，先通过环回验证。详见[后端、传感器与真机验证](sim2real_backend_guide.md)。

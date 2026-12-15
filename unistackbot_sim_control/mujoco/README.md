@@ -19,7 +19,7 @@ ros2 launch unistackbot_mujoco mujoco.launch.py robot:=piper
 
 与 mock/gz 链同款三件套: `joint_state_broadcaster` + `joint_stream_controller` (active)
 + `cartesian_motion_controller` (inactive 注册, switch_controllers 切换)。控制器配置共用
-bringup 的 `<robot>_controllers.yaml` (update_rate 500Hz + RT 线程官方参数)。
+bringup 生成的控制器参数（默认 update_rate 500Hz）。
 
 命令通道与其他链一致:
 

@@ -70,7 +70,7 @@ for pkg in unistackbot_common/unistackbot_common unistackbot_common/unistackbot_
   cmake --build "$out/${pkg##*/}" -j2
   cmake --install "$out/${pkg##*/}"
 done
-"$out/install/lib/unistackbot_controller/qualify_algorithm_plugin" --plugin joint_position_adapter --host piper_controller --config src/UniStackBot/unistackbot_bringup/config/robots/piper/controllers.yaml --check-rt-safe
+"$out/install/lib/unistackbot_controller/qualify_algorithm_plugin" --plugin joint_position_adapter --host arm_controller --config src/UniStackBot/test/fixtures/real_udp_loopback/controllers.yaml --check-rt-safe
 ```
 
 ### ABI v5 的输入与实时承诺
@@ -109,8 +109,10 @@ done
 构建并加载工作区后，在仓库根目录执行。工具通过 dlopen 加载插件，在独立进程内使用模拟观测，无需启动硬件。只加载可信插件。
 
 ```bash
+out=$(mktemp -d)
+ros2 run unistackbot_bringup dump_robot_config.py --robot piper --output-dir "$out/params" >"$out/audit.yaml"
 ros2 run unistackbot_controller qualify_algorithm_plugin \
-  --plugin joint_position_adapter --config unistackbot_bringup/config/robots/piper/controllers.yaml \
+  --plugin joint_position_adapter --config "$out/params/controllers.yaml" \
   --host piper_controller --cycles 5000 --budget-us 1000 --check-rt-safe
 ```
 

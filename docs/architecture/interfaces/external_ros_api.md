@@ -20,12 +20,15 @@
 
 | 参数 | 缺省值与选择 |
 |---|---|
-| `robot` | 空。选择 bringup 安装目录中的 `config/robots/<robot>/robot.yaml`。 |
+| `robot` | 空。从 unistackbot_robots 资源索引选择 `robots/<robot>/robot.yaml`。 |
 | `config` | 空。显式配置文件优先于 robot，支持本地路径及 package URI。两者都省略时列出可用机型。 |
 | `backend` | 空时读 runtime.default_backend，再缺省为 mock。可选 mock、mujoco、gz、real，具体能力取决于模型与已装硬件插件。 |
-| `mode` | single，可选 split。须在机型模式矩阵中定义。 |
+| `mode` | 空时采用 runtime.default_mode，再回退 single。须在机型中定义。 |
 | `execution_mode` | 可选 async_worker 或 inline_rt。省略时沿用各宿主配置，显式传入时覆盖本次全部活跃和待命宿主。 |
 | `algorithm_mode` | internal，可选 external。与 mode 共同选择 active、inactive 及宿主参数。 |
+| `runtime_profile` / `hardware_profile` | 空时取机型预设，缺省 default。可用短名或文件。 |
+| `algorithm_profile` | 空时取 algorithm_mode，指定时选择算法预设。 |
+| `overlay` | 空或现场差量文件，CLI 参数优先。 |
 | `algorithm` | 空时保留配置值；显式值覆盖当前 active 宿主的算法名，也可传入共享库绝对路径或 `路径::名称`。 |
 | `state_publish_rate_hz` | 空时取配置，宿主缺省 50 Hz。范围 (0, 500]，作用于选中模式的所有宿主。 |
 | `real_description` | 空时取 description.real。real 必须展开出 RobotSystem；仓内清单留空，部署方提供实机描述。 |
@@ -225,7 +228,7 @@ ros2 topic echo /supervisor/alerts --once
 ros2 launch unistackbot_bringup robot.launch.py robot:=piper backend:=mock execution_mode:=inline_rt use_supervisor:=true
 ```
 
-下列字段可写在 controllers.yaml 的宿主参数、robot.yaml 的 runtime 或模式 overrides 中，后者优先。显式 execution_mode 启动参数优先级最高。algorithm_mode 决定插件组合，execution_mode 决定在哪个线程步进。
+robot/2 通过 runtime 和现场差量设置。旧版下列字段可写在 controllers.yaml 的宿主参数、robot.yaml 的 runtime 或模式 overrides 中，后者优先。显式 execution_mode 启动参数优先级最高。algorithm_mode 决定插件组合，execution_mode 决定在哪个线程步进。
 
 | 参数 | 默认值 | 约束与行为 |
 |---|---|---|
@@ -306,47 +309,11 @@ ros2 service call /piper_controller/dump_flight_recorder std_srvs/srv/Trigger '{
 
 [契约枚举](https://github.com/UniStackBot/unistackbot_common/blob/unistackbot_22.04/unistackbot_contract/include/unistackbot_algorithm/control/contract_version.hpp) · [宿主转换](../../../unistackbot_controller/unified_controller/unified_controller.cpp)
 
-## 机型清单 unistackbot.robot/1
+## 机型清单 unistackbot.robot/2
 
-下面的独立清单直接复用安装包内的模型和控制器文件。控制器文件内的私有算法路径**相对本清单**，此例用 package URI 覆盖这些路径，因此只需保存一个文件即可从仓外运行。
+机型清单指定资源与模式，启动器将单次展开的 URDF、运行预设、算法预设、硬件差量和现场 overlay 编译为控制器参数与逐控制器私有 YAML。`runtime.supervisor.enabled` 控制监控启用。`ros2 run unistackbot_bringup dump_robot_config.py --robot g1 --mode split` 可离线复核。详见[完整配置字段、校验规则与仓外示例](../../guides/controller_config_guide.md)。
 
-```yaml
-schema: unistackbot.robot/1
-robot: lab_arm
-description:
-  sim: package://unistackbot_description/arms/piper/urdf/piper.urdf.xacro
-  real: ""
-controllers_file: package://unistackbot_bringup/config/robots/piper/controllers.yaml
-modes:
-  single:
-    internal:
-      active: [piper_controller]
-      inactive: [piper_external_controller]
-      overrides:
-        piper_controller:
-          private_config_path: package://unistackbot_bringup/config/robots/piper/joint_algorithm.yaml
-        piper_external_controller:
-          private_config_path: package://unistackbot_bringup/config/robots/piper/external_algorithm.yaml
-runtime:
-  default_backend: mock
-  supervisor: false
-  update_rate_hz: 500
-  state_publish_rate_hz: 50.0
-  estop_topic: /robot/emergency_stop
-```
-
-保存为 `/tmp/lab_robot.yaml` 并运行：
-
-```bash
-ros2 launch unistackbot_bringup robot.launch.py config:=/tmp/lab_robot.yaml
-```
-
-- robot 是机型标识；description.sim 和 description.real 是后端各自使用的 URDF/xacro。模型目录可为 arms、mobile_manipulators、humanoids 或自定义目录。外部包须已安装并 source。
-- controllers_file 指向 ROS 参数文件，定义 controller_manager 的 joint_state_broadcaster、UnifiedController 实例类型及各宿主的 ros__parameters。配置路径支持绝对路径、相对清单的路径和 package URI。
-- modes 选择 active 和 inactive 列表。active 至少一个，两表内及表间名称均须唯一，且在控制器文件有注册和参数。overrides 仅可指向本组合列出的宿主。StationLite 定义 single、split 两种形态，每种均支持 internal、external。
-- `runtime.supervisor` 是可选布尔值，缺省为 false。字符串和数字会被拒绝。启动时可用 `use_supervisor:=true` 或 `use_supervisor:=false` 覆盖。
-- 同名宿主参数从低到高依次取 controllers.yaml、runtime 的公共宿主参数、所选组合的 overrides、显式 launch 参数。update_rate_hz 设置 CM 控制频率；state_publish_rate_hz 单独设置宿主遥测。algorithm 的命令行覆盖只用于 active 实例。
-- 整套仓外搬迁也可将 robot.yaml、controllers.yaml 和私有算法 YAML 放在同目录，以相对路径互引。
+`unistackbot.robot/1` 仍支持显式 controllers_file、模式下的 active / inactive / overrides 和布尔 runtime.supervisor。参见[旧版环回夹具](../../../test/fixtures/real_udp_loopback/robot.yaml)。
 
 内置机型 `piper`、`stationlite`、`r1_pro` 和 `g1` 均支持 `mock` 和 `mujoco` 双后端。
 
@@ -368,7 +335,7 @@ ros2 launch unistackbot_bringup robot.launch.py robot:=r1_pro backend:=mock mode
 全身模式改发 `/whole_body_controller/command`，再加入左右臂各 7 个和躯干 4 个 channel 0 参考。
 外部看门狗为 0.25 s。广播急停时，21 个位置轴保持实测位，3 个驱动轴归零速度。
 
-[四款机型清单](../../../unistackbot_bringup/config/robots) · [解析器](../../../unistackbot_bringup/unistackbot_bringup/robot_config.py)
+[四款机型清单](https://github.com/UniStackBot/unistackbot_robots/tree/unistackbot_22.04/unistackbot_description/robots) · [解析器](../../../unistackbot_bringup/unistackbot_bringup/robot_config.py)
 
 ## 附录：旧控制链与产品兼容接口
 

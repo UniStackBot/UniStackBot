@@ -22,8 +22,10 @@ ControlAlgorithm 插件用 unistackbot_contract 注册，C++ 类仍为 `unistack
 从仓库根目录执行以下准入测试，无需启动控制器或硬件。
 
 ```bash
+out=$(mktemp -d)
+ros2 run unistackbot_bringup dump_robot_config.py --robot piper --output-dir "$out/params" >"$out/audit.yaml"
 ros2 run unistackbot_controller qualify_algorithm_plugin \
-  --plugin joint_position_adapter --config unistackbot_bringup/config/robots/piper/controllers.yaml \
+  --plugin joint_position_adapter --config "$out/params/controllers.yaml" \
   --host piper_controller --cycles 5000 --budget-us 1000 --check-rt-safe
 ```
 

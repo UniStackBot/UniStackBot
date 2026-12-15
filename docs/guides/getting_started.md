@@ -92,27 +92,21 @@ ros2 control switch_controllers --strict --deactivate whole_body_controller --ac
 
 ## 3. 在仓库外启动自己的配置
 
-先复用 Piper 几何与关节映射，给配置改名，确认外部加载路径。示例会生成独立目录，内含 robot.yaml、controllers.yaml、algorithms/*.yaml 和 urdf/robot.xacro。模型宏和网格仍由已安装的 description 包提供。
+先复用 Piper 的模型和关节映射，将清单与硬件差量复制到独立目录，再通过现场覆盖启用诊断。示例中的模型宏、网格和插件由安装包提供。
 
 ```bash
 cfg=$(mktemp -d /tmp/my_robot.XXXXXXXX)
-base=$(ros2 pkg prefix --share unistackbot_bringup)/config/robots/piper
-model=$(ros2 pkg prefix --share unistackbot_description)/arms/piper/urdf
-mkdir "$cfg/algorithms" "$cfg/urdf"
-cp "$base"/*_algorithm.yaml "$cfg/algorithms/"
-cp "$model/piper.urdf.xacro" "$cfg/urdf/robot.xacro"
-sed 's|private_config_path: |private_config_path: algorithms/|' "$base/controllers.yaml" > "$cfg/controllers.yaml"
-sed -e 's/^robot: piper$/robot: my_robot/' -e 's|^  sim: .*|  sim: urdf/robot.xacro|' "$base/robot.yaml" > "$cfg/robot.yaml"
-cat >>"$cfg/robot.yaml" <<'YAML'
-  supervisor: true
-  flight_recorder:
-    enabled: true
-    capacity: 4096
-    post_trigger_frames: 250
-    output_dir: /tmp/my_robot_flights
+base=$(ros2 pkg prefix --share unistackbot_description)/robots/piper
+cp -r "$base/." "$cfg/"
+sed -i 's/^robot: piper$/robot: my_robot/' "$cfg/robot.yaml"
+cat >"$cfg/site.yaml" <<'YAML'
+runtime:
+  supervisor: {enabled: true}
+  flight_recorder: {enabled: true, capacity: 4096, post_trigger_frames: 250, output_dir: /tmp/my_robot_flights}
 YAML
 echo "$cfg/robot.yaml"
-ros2 launch unistackbot_bringup robot.launch.py config:="$cfg/robot.yaml" backend:=mock
+ros2 run unistackbot_bringup dump_robot_config.py --config "$cfg/robot.yaml" --overlay "$cfg/site.yaml"
+ros2 launch unistackbot_bringup robot.launch.py config:="$cfg/robot.yaml" overlay:="$cfg/site.yaml" backend:=mock
 ```
 
 保留打印出的绝对路径，换终端时可直接传给 `config:=`。此时宿主仍叫 piper_controller。下一步按[机器人导入流程](robot_import_sop.md)换模型，再按[宿主配置指南](controller_config_guide.md)替换资源和限位。命令行显式参数优先于 robot.yaml，缺省项使用控制器配置或框架默认值。活动宿主的命令接口不能重叠，待命宿主可预先配置同一批接口供热切。
@@ -154,8 +148,10 @@ ros2 run unistackbot_demo demo_joint_stream.py --controller piper_external_contr
 推荐继承 AlgorithmBase，写 onStep 并用 UNISTACKBOT_EXPORT_ALGORITHM 导出。高级插件也可按 [ABI v5 头文件](https://github.com/UniStackBot/unistackbot_common/blob/unistackbot_22.04/unistackbot_contract/include/unistackbot_algorithm/control/algorithm.hpp)实现 configure、activate、submit、step、deactivate 五个纯虚方法。基类还提供默认虚析构。默认 async_worker 隔离计算耗时。只有已证明实时安全且要求同拍输出的插件才选 inline_rt。其默认预算为 0.5 × dt_s，同周期活跃内联宿主总预算不得超过控制周期的一半。
 
 ```bash
+out=$(mktemp -d)
+ros2 run unistackbot_bringup dump_robot_config.py --robot piper --output-dir "$out/params" >"$out/audit.yaml"
 ros2 run unistackbot_controller qualify_algorithm_plugin \
-  --plugin joint_position_adapter --config unistackbot_bringup/config/robots/piper/controllers.yaml \
+  --plugin joint_position_adapter --config "$out/params/controllers.yaml" \
   --host piper_controller --cycles 5000 --budget-us 1000 --check-rt-safe
 ```
 
