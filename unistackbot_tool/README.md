@@ -1,6 +1,6 @@
 # 机台与数据工具
 
-加载工作区后可用 `ros2 run unistackbot_tool` 运行下表前五项。模型分析工具直接从仓库根目录运行。
+加载工作区后可用 `ros2 run unistackbot_tool` 运行下表前四项。模型分析工具直接从仓库根目录运行。
 
 | 工具及示例参数 | 用途 |
 |---|---|
@@ -8,7 +8,6 @@
 | `inspect_flight_mcap.py capture.mcap --assert-monotonic` | 检核 RT 抓窗、触发类型和时序 |
 | `record_verify.sh trial --duration 30` | v1.3 按活跃状态和接口类型发现控制器并录制 command/state，可重复指定 `--controller piper_controller`（兼容 `--host`），宿主清单写入 metadata.yaml |
 | `check_effort_flips.py verify.mcap` | 根据力矩翻转及速度与位移失配排查仿真振颤 |
-| `convert_points_v0_v1.py input.csv output.json` | 将旧点位 JSON 或 CSV 转换为 v1 数据 |
 | `python3 unistackbot_tool/scripts/robot_dissect.py robot.urdf` | 分析展开后的 URDF 关节树与链 |
 
 录包开始时读取控制器管理器中的 active 实例，按 UnifiedController 类型或配对的 Command 与 ControlState 话题识别。名称不要求固定后缀。录制途中要热切时请显式列出参与交接的全部控制器，列表保存在外层 metadata.yaml 的 hosts 字段。

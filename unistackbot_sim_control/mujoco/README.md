@@ -1,6 +1,6 @@
 # unistackbot_mujoco — MuJoCo 集成层 (第三条控制链)
 
-> 当前内置机型为 piper、xarm7、xarm7_dual、r1_pro 和 g1。统一入口示例为 `ros2 launch unistackbot_bringup robot.launch.py robot:=piper backend:=mujoco`。下文的 xarm7 和旧启动命令为历史记录。
+> 当前内置机型为 piper、xarm7、xarm7_dual、r1_pro 和 g1。统一入口示例为 `ros2 launch unistackbot_bringup robot.launch.py robot:=piper backend:=mujoco`。
 
 G1 使用 `robot:=g1 backend:=mujoco` 启动 29 轴悬吊台架。默认全身控制，五域用 `mode:=split`。浮基座模型保留上游力矩执行器，详见[模型说明](https://github.com/UniStackBot/unistackbot_robots/blob/unistackbot_22.04/unistackbot_description/humanoids/g1/README.md)。
 
@@ -10,31 +10,19 @@ MuJoCo 仿真链: 真实动力学回归验证, 对照 mock 链 (理想执行器)
 后可换回标准节点 (临时措施)。双线程架构 (CM RT 线程核1 + MuJoCo 物理线程) 与 SpLatest
 通道语义在仿真下保持不变。
 
-## 起链
+## 闭环验证
+
+在已加载工作区的两个终端依次运行下列命令。
 
 ```bash
-ros2 launch unistackbot_mujoco mujoco.launch.py robot:=piper
-# 默认带 MuJoCo Simulate 渲染窗 (需 DISPLAY); 基准/录制显式 headless:=true; use_rviz:=true
+ros2 launch unistackbot_bringup robot.launch.py robot:=piper backend:=mujoco
 ```
-
-与 mock/gz 链同款三件套: `joint_state_broadcaster` + `joint_stream_controller` (active)
-+ `cartesian_motion_controller` (inactive 注册, switch_controllers 切换)。控制器配置共用
-bringup 生成的控制器参数（默认 update_rate 500Hz）。
-
-命令通道与其他链一致:
 
 ```bash
-# 关节空间 (注意: piper 的 mujoco 链手指为 passive, 只列 7 个主关节;
-# xarm7 裸臂 7 关节本来就全命令):
-ros2 topic pub -r 50 /joint_stream_controller/command unistackbot_interface/msg/JointCommand \
-  "{joint_names: [joint1, joint2, joint3, joint4, joint5, joint6, gripper], mode: 1, position: [0.5, 1.0, -1.0, 0, 0, 0, 0.05]}"
-# 笛卡尔空间 (base 系):
-ros2 topic pub --once /cartesian_motion_controller/command geometry_msgs/msg/PoseStamped ...
+ros2 run unistackbot_demo demo_joint_stream.py --controller piper_controller --cmd-type joint_servo --hz 50 --duration 4.0 --amplitude 0.15
 ```
 
-已有 MJCF 资产的机型: `piper` (2026-09-20), `xarm7` (2026-09-21, 管线同; xarm7 侧差异
-——关节 damping 10/5/2 来自 URDF 厂商值、零位零接触无需 exclude、无 mimic——见
-`arms/xarm7/mujoco/README.md`)。E2E: piper 跟踪 4.7mrad / xarm7 1.0mrad, CM 双机型收敛。
+双臂使用 `robot:=xarm7_dual mode:=split` 分治。单臂急停和双臂资源切换可用[自动验证脚本](../../test/e2e/verify_host_morphology_switch.sh)复测。
 
 ## 与其他链的差异
 
@@ -69,6 +57,6 @@ reset 后关节重力下垂值与首启逐位一致 (真复位)。
   GUI 模式需可用 DISPLAY, 收场时渲染线程
   有已知段错误 (GL 析构顺序, demo 同款, 无害——控制器已全部干净关闭)。
 - **单链互斥**: 节点与其他链同名 (robot_state_publisher / controller_manager),
-  起链前确认无残留 (同 CLAUDE.md 通用规则)。
+  起链前确认无残留。
 - **MJCF 资产**: `unistackbot_description/arms/<robot>/mujoco/` (生成/策展/equality
   方向坑见其 README); URDF 惯量/结构改动后需再生成。

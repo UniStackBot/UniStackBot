@@ -5,5 +5,5 @@
 - [接口规范](interfaces/README.md) 用于核对当前 ROS 消息、配置与运行期行为。
 - [设计说明](design/README.md) 说明资源归属、控制周期与仿真后端。
 - [专题参考](reference/README.md) 涵盖硬件、实时软件和轮式机械臂。
-- [执行计划](plans/README.md) 记录各阶段的验收范围。
+- [v0.0.1 契约冻结](contract_freeze_v0.0.1.md) 列出跨仓兼容边界和发布检查项。
 - [开发者文档](../README.md) 提供可运行的接入步骤。

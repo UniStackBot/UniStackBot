@@ -27,6 +27,6 @@ bash test/run_all.sh
 
 测试使用 UnifiedController 的实例名作为 ROS 前缀。Piper 内部和外部控制器分别为 piper_controller 和 piper_external_controller，环回夹具使用 arm_controller。脚本文件名保持不变。另见[连续弧度流实测方法](../unistackbot_demo/README.md)。
 
-[e2e/lib](e2e/lib/) 提供进程管理与 Python 断言。[UDP 夹具](fixtures/real_udp_loopback/) 使用 g++ 在临时目录编译本机模拟板，供急停与健康测试复用。
+[e2e/lib](e2e/lib/) 提供进程管理与 Python 断言。[UDP 夹具](fixtures/real_udp_loopback/) 使用 独立 CMake 工程在临时目录编译本机模拟板，供急停与健康测试复用。
 
-[bench](bench/) 下的 cpu_load.py 用于制造负载，rt_tune_boot.sh 会修改主机设置。先阅读 [Linux RT 指南](../docs/guides/linux_rt_guide.md)，对照[历史基准](results/)选择核。全量验收不会自动执行这些调优操作。
+[bench](bench/) 下的 cpu_load.py 用于制造负载，rt_tune_boot.sh 会修改主机设置。先阅读 [Linux RT 指南](../docs/guides/linux_rt_guide.md)，根据目标机实测选择核。全量验收不会自动执行这些调优操作。

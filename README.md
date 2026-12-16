@@ -30,10 +30,12 @@ flowchart TD
 
 ## 六仓工作区
 
+[v0.0.1 契约冻结清单](docs/architecture/contract_freeze_v0.0.1.md) · [发布记录](CHANGELOG.md)
+
 | 仓库 | 包数 | 内容 |
 |---|---:|---|
 | [unistackbot_common](https://github.com/UniStackBot/unistackbot_common) | 2 | 实时组件和 ABI v5 契约 |
-| [unistackbot_interfaces](https://github.com/UniStackBot/unistackbot_interfaces) | 1 | ROS 2 消息、服务与动作 |
+| [unistackbot_interfaces](https://github.com/UniStackBot/unistackbot_interfaces) | 1 | ROS 2 消息与服务 |
 | [unistackbot_hardware](https://github.com/UniStackBot/unistackbot_hardware) | 6 | 总线、协议、状态机与三主站 |
 | [unistackbot_robots](https://github.com/UniStackBot/unistackbot_robots) | 2 | 五款机器人描述与 MoveIt 配置 |
 | [UniStackBot](https://github.com/UniStackBot/UniStackBot) | 9 | 控制器、内置算法、整机集成、仿真、启动和验收 |

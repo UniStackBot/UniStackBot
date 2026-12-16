@@ -163,7 +163,7 @@
 
 - **定位**：数值解（本 playbook 主体）= 7 轴冗余臂主场 + 全机型通用 fallback + AB 基准；
   解析闭式解 = 非冗余球腕 6 轴（Pieper 条件）的正解——piper 已几何实锤球腕，裁决与候选路径
-  见 `arms/piper/ik_decision_card.md`
+  见下方构型判定和归一化步骤。
 - **组合矩阵三轴正交**：机型（launch `robot:=`）× 仿真/硬件链（`chain:` / URDF `use_gazebo`）×
   求解器（per-robot yaml `ik_solver:`）——IK 住 CM 内，与后端无关，mock/gz/mujoco/真机四链同代码
 - **选择必须显式手动**（2026-09-22 用户纪律）：多种同类型算法并存时，算法↔机型对应永远由人
@@ -181,7 +181,7 @@
 
 | 步 | 内容 | 资产（照抄对象） |
 |---|---|---|
-| ① 构型判定 | `check_spherical_wrist(UrdfFk, 1mm)` 机器判定：残差 ≤1mm=近球腕（解析路线可行）/ cm 级=真非球腕（出局走 DLS）。裁决记录进机型决策卡；**指纹只做选拒校验，不做代选** | 判定函数已机型无关（`analytic_piper/`）；决策卡模板 `arms/piper/ik_decision_card.md` |
+| ① 构型判定 | `check_spherical_wrist(UrdfFk, 1mm)` 机器判定：残差 ≤1mm=近球腕（解析路线可行）/ cm 级=真非球腕（出局走 DLS）。裁决记录进机型决策卡；**指纹只做选拒校验，不做代选** | 判定函数已机型无关（`analytic_piper/`），实测脚本为 `analytic_piper/test/run_wrist_check_test.sh` |
 | ② 归一化+记账 | IKFast 要求球腕数学精确 → 生成规范化 URDF（垂直残差归零）；**这笔账 = 该机型稳态精度地板**，记决策卡 §1。piper: 88µm 账 → 实测 0.089mm 收敛地板（逐位对上）。残差逼近容差要 flag（地板变大可能不配走解析） | `analytic_piper/gen/`（规范化 URDF + 账） |
 | ③ 生成管线 | podman+OpenRAVE 容器生成，三坑（collada 转换 / sympy 0.7.4 补丁 / 容器内自检误报）已内置配方；产物 vendored 入库（Apache-2.0）+ CMake 单文件关固有警告 | `gen/generate_in_container.sh`（跑通版配方） |
 | ④ 适配层 | `Analytic<Robot> : IkSolver` 语义全类锁死：init() 指纹自校验（配错机型 fail-fast）/ 全解枚举→**限位过滤带 `kLimitEpsRad` 微容差**→距 seed 最近解 / 诚实结果码 UNREACHABLE·LIMIT_CONFLICT·UNSUPPORTED / stats: iterations=0, min_sigma=-1 / 契约 1 失败不改 out_q。**代码抽取时机 = 第二台此构型机型落地时**抽公共基类（两处以上消费才上收，不预抽象） | `analytic_piper/analytic_piper.cpp` |

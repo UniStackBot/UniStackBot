@@ -218,7 +218,7 @@ def _launch_setup(context):
 def generate_launch_description():
     return LaunchDescription([
         # DDS 跟随机器默认配置 (~/cyclonedds.xml, 本机统一配置 lo + 单播 peer),
-        # launch 不再覆盖; 见 CLAUDE.md 的 DDS 说明
+        # launch 不再覆盖; 见主仓 README 的 CycloneDDS 说明
         # 声明必须在 OpaqueFunction 之前: _launch_setup 会 perform 这些配置
         DeclareLaunchArgument('robot',
                               description='机型名(必填), 对应 unistackbot_description/arms/<robot>/'),

@@ -161,7 +161,7 @@ Trigger 请求为空，响应含 success、message。mock 自带上述仿真服�
 | header | std_msgs/Header | 状态板采样时间。 |
 | device_locations、device_codes、device_counts | string[]、uint16[]、uint64[] | 同序资源名、反馈错误码、异常累计拍数。 |
 | bus_locations、bus_codes、bus_counts | string[]、uint16[]、uint64[] | 同序总线端点、通信错误码、异常累计拍数。 |
-| system_locations、system_codes、system_counts | string[]、uint16[]、uint64[] | 同序组件源、软件错误码、异常累计拍数。包含 joint_states、配置的宿主和已接入的旧链源。 |
+| system_locations、system_codes、system_counts | string[]、uint16[]、uint64[] | 同序组件源、软件错误码、异常累计拍数。包含 joint_states、配置的宿主和末端状态源。 |
 | state | uint8 | 0 STATE_UNKNOWN、1 STATE_OK、2 STATE_DEGRADED、3 STATE_FAULT、4 STATE_PAUSED。 |
 
 每个域的三个数组等长。按定位名关联，数组下标可能随宿主切换改变。计数表示该定位在本进程内出现非零码的发布拍数，恢复后保留。告警板只发布诊断，恢复操作仍由对应宿主处理。
@@ -172,12 +172,13 @@ ros2 launch unistackbot_bringup robot.launch.py robot:=r1_pro mode:=split backen
 ros2 topic echo /supervisor/alerts --once
 ```
 
-统一入口将所选模式的 active 和 inactive 列表依次传入 `hosts`。节点对每个 `/<controller>/state` 和 `/dynamic_joint_states` 使用 R/V 1。独立启动时 `hosts` 默认为空，保留 cm、joint_states、ee_state 三个定位。多宿主模式始终列出 joint_states，仅在收到旧链数据后列出 cm 和 ee_state。
+统一入口将所选模式的 active 和 inactive 列表依次传入 `hosts`。节点对每个 `/<controller>/state` 和 `/dynamic_joint_states` 使用 R/V 1。独立启动时 `hosts` 默认为空，监视 joint_states 和 ee_state。多宿主模式始终列出 joint_states，收到首帧末端数据后开始监视 ee_state。
 
 | 定位码 | 名称 | 级别与判据 |
 |---|---|---|
 | 0 | NONE | 正常 |
-| 1、2、3 | CM_DEGRADED、CM_SILENT、EE_DROPOUT | 降级。旧链求解降级、活跃后静默超过 2 秒或末端状态断流超过 1 秒 |
+| 1、2 | CM_DEGRADED、CM_SILENT | 历史保留值，当前监控节点不再产生 |
+| 3 | EE_DROPOUT | 末端状态断流超过 1 秒 |
 | 4 | JS_DROPOUT | 故障。关节状态曾到达后静默超过 `js_dropout_timeout_s`，默认 1 秒 |
 | 5 | HOST_ESTOP | 故障。宿主报告 emergency_stop_active 或 emergency_stop_latched |
 | 6 | HOST_PROTECTION | 故障。宿主保护锁存 |
@@ -338,8 +339,15 @@ ros2 launch unistackbot_bringup robot.launch.py robot:=r1_pro backend:=mock mode
 
 [五款机型清单](https://github.com/UniStackBot/unistackbot_robots/tree/unistackbot_22.04/unistackbot_description/robots) · [解析器](../../../unistackbot_bringup/unistackbot_bringup/robot_config.py)
 
-## 附录：旧控制链与产品兼容接口
+## 附录 · v0.0.1 接口清单
 
-旧控制器已从框架退役。JointCommand、CartesianControl 和 CartesianMotionStatus 仅保留兼容定义。RobotStatus、MotorStatus、CollisionStatus、WrenchStatus、WheelTwist、PlanStatus 和 MotorInhibitPolicy 属于旧链或产品兼容消息。规划 Action 为 JointPlan、CartesianPlan、CartesianPlanOffset。接入统一宿主请使用上文的 Command、ControlState 和计划回执。[消息目录](https://github.com/UniStackBot/unistackbot_interfaces/tree/unistackbot_22.04/msg) · [Action 定义](https://github.com/UniStackBot/unistackbot_interfaces/tree/unistackbot_22.04/action)
+| 范围 | 类型 | 接口 |
+|---|---|---|
+| 控制命令及嵌套数据 | msg | Command、ControlIdentity、InterfaceReference、EndEffectorTarget、EndEffectorOffset |
+| 反馈、计划终态与告警 | msg | ControlState、PlanFinalState、SystemAlert |
+| 控制服务 | srv | SubmitCommand、CommandReceipt、EmergencyStop、Recover |
+| 通用状态预留及嵌套数据 | msg | RobotStatus、MotorStatus、WrenchStatus、CollisionStatus、WheelTwist、PlanStatus |
 
-mos_compat 的 SDK 服务有 `/sdk/set_control_mode`、`/sdk/emergency_stop`、`/sdk/set_tcp_offset`、`/sdk/lookup_transform`、`/sdk/lookup_current_transform`、`/sdk/transform_pose`、`/sdk/transform_current_pose`、`/sdk/set_motor_inhibit_policy`、`/sdk/get_motor_inhibit_policy`。同前缀下还有 status 和各部位命令话题；这些端点由兼容节点装配，宿主自己的 emergency_stop 按本文的两步恢复流程处理。兼容节点注册（原单仓保留）
+共 14 个消息和 4 个服务。预留类型可用于产品集成，框架不保证为每个类型发布话题。仿真包自有服务单独统计。
+
+[消息目录](https://github.com/UniStackBot/unistackbot_interfaces/tree/unistackbot_22.04/msg) · [服务目录](https://github.com/UniStackBot/unistackbot_interfaces/tree/unistackbot_22.04/srv)

@@ -29,7 +29,7 @@ int main()
 	auto commands = hw.export_command_interfaces();
 	auto states = hw.export_state_interfaces();
 	assert(commands.size() == 6 && states.size() == 20);
-	assert(hw.on_activate({}) == CallbackReturn::SUCCESS);
+	assert(hw.on_activate(rclcpp_lifecycle::State{}) == CallbackReturn::SUCCESS);
 	for (auto & cmd : commands)
 		cmd.set_value(cmd.get_interface_name() == "position" ? .75 : 1.);
 	auto value = [&](const char * key) {
@@ -54,6 +54,6 @@ int main()
 	assert(value("locked/position") == .25 && value("locked/effort") == 0.);
 	assert(value("passive/position") == .25 && value("locked/feedback_valid") == 1.);
 	assert(value("locked/feedback_stamp") > 0.);
-	assert(hw.on_deactivate({}) == CallbackReturn::SUCCESS);
+	assert(hw.on_deactivate(rclcpp_lifecycle::State{}) == CallbackReturn::SUCCESS);
 	std::puts("PASS two command cycles + one state cycle, position+effort, velocity integration/limits, motion gate and passive axis");
 }

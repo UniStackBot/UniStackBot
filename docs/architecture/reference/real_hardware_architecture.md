@@ -55,7 +55,7 @@ controller_manager (单 update 线程, FIFO 80, 核1)          ← ros2_control:
 **传感器三层翻译**（实现挂起，触发器=第一个真实传感器；前置开放问题=其物理总线形态，SPI 板载直连则①层换数据源②③不变）：
 ```
 原始字节 → ①协议内芯 decode（decode-only 薄 codec，SI 单位，芯片轴原样）
-        → 数值槽（BusState 数值槽 (运行期定容, DynamicSpLatest 装配期定容)+有效数+ts，框架零语义）
+        → 数值槽（BusState 数值槽 (运行期定容, SpscExchangeBuffer 装配期定容)+有效数+ts，框架零语义）
         → ②a 观察面：broadcaster 按 yaml 字段映射组装标准消息（sensor_msgs/Imu 等）
         → ②b 控制面：SystemInterface → imu state_interface → 平衡控制器 RT 直读（主路径）
 ```
@@ -65,7 +65,7 @@ controller_manager (单 update 线程, FIFO 80, 核1)          ← ros2_control:
 
 **已知边界挂账**（透明，不修）：串口段探路 decode 契约=「帧合法时 decode 必填 node_id 且不依赖 ratio/量程档」（已测试硬化）；混协议串口路由不做（串口现实=单协议族，混协议路由天然属 CAN 帧头）；ratio 残留在中立签名（协议再+1 时再议）；**型号=工厂 key 是有意选择**（key=协议格式+量程档组合键，fail-fast 列名体验好，线性增长可接受——防未来误以为该抽象成参数 schema）。
 
-**容量动态化终态 (2026-10-21 方案 R-a)**: 总线段交换与节点表全运行期 (vector, DynamicSpLatest 装配期定容, kMaxNodes 退役); CM/JS OtgStream 运行期 DOF 化 (OtgStreamDyn) 同日完成; 仍挂账: CM SolvedTarget/MeasJoints POD 通道、sim 队列 (触发器=>32 关节机型)。保留定长的只有真格式规格层: 线上协议帧与 ROS msg (kMaxJoints, 32=r1_pro 实证预算)。
+**容量动态化终态 (2026-10-21 方案 R-a)**: 总线段交换与节点表全运行期 (vector, SpscExchangeBuffer 装配期定容, kMaxNodes 退役); CM/JS OtgStream 运行期 DOF 化 (OtgStreamDyn) 同日完成; 仍挂账: CM SolvedTarget/MeasJoints POD 通道、sim 队列 (触发器=>32 关节机型)。保留定长的只有真格式规格层: 线上协议帧与 ROS msg (kMaxJoints, 32=r1_pro 实证预算)。
 
 **机器人级聚合=A4 显式工作项**（非"天然支持"）：全局急停跨段原子性、跨段状态聚合、多总线拍对齐。
 
@@ -313,11 +313,7 @@ JS 整体退位导致对侧失管）。**镜像在基座摆放**（右臂基座 
 已先行验证（双臂 MJCF `gravcomp=1`：部署位 sag 3.03→0.35mm 零振动）——
 仿真的 gravcomp 就是真机重力补偿的完美对应物，sim2real 模型对齐已成立。
 
-**接口现状（已齐，零改动）**：消息契约 `RobotCommand`/`JointCommand.msg` 已含
-position/velocity/**effort/kp/kd**/max_delta 全字段——MIT 公式
-`τ = kp(q*-q̂) + kd(q̇*-q̂̇) + τ_ff` 一条消息切换任意环路（kp/kd>0=位置伺服、
-kd>0=速度阻尼、全 0+τ=纯力矩）。宇树 IM 协议 MIT 原生帧已在 protocol 包实现
-（256 case oracle 绿）。**待留的口只剩**：真机 SystemInterface 的命令接口导出。
+当前控制接口通过 Command.direct_refs 按资源和通道传输参考值。设备支持的增益和协议由硬件配置决定，不能假定每个执行器都接受任意控制模式。
 
 ### 五阶段流程（完整生命周期）
 
@@ -344,8 +340,7 @@ kd>0=速度阻尼、全 0+τ=纯力矩）。宇树 IM 协议 MIT 原生帧已在
 
 ### 拖动示教 = 全流程的特例
 
-`TeachModeController`（待建）：发 `JointCommand(MIT, kp=0, kd=小阻尼, effort=G(q̂))`
-——消息层零改动；模式互斥=controller_manager switch 原样复用；轨迹记录=订阅
+拖动示教需要算法和设备共同支持重力补偿与阻尼。实现时由 controller_manager 管理资源切换，轨迹记录订阅
 /joint_states；回放=JS 点流。三个工程坑：谐波摩擦 10-30% 额定力矩（不补则涩）、
 奇异构型锁死方向（软限位）、人在环安全（⑤全套）。仿真先行：mujoco 换 motor
 执行器 + G(q̂) 前馈可零硬件调手感。

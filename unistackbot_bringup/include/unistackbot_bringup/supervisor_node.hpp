@@ -17,7 +17,6 @@
 #include "std_msgs/msg/bool.hpp"
 #include "ulog/ulog.hpp"
 #include "unistackbot_interface/error_codes.hpp"
-#include "unistackbot_interface/msg/cartesian_motion_status.hpp"
 #include "unistackbot_interface/msg/control_state.hpp"
 #include "unistackbot_interface/msg/system_alert.hpp"
 #include "unistackbot_sim_control/sim_control_contract.hpp"
@@ -26,7 +25,6 @@
 namespace unistackbot_bringup
 {
 using unistackbot_interface::ErrCode;
-using unistackbot_interface::msg::CartesianMotionStatus;
 using unistackbot_interface::msg::ControlState;
 using unistackbot_interface::msg::SystemAlert;
 
@@ -78,11 +76,6 @@ public:
 			sub_dynamic_ = node_->create_subscription<Dynamic>("/dynamic_joint_states", qos,
 				[this](Dynamic::ConstSharedPtr frame) { updateBuses(*frame); });
 		}
-		sub_cm_ = node_->create_subscription<CartesianMotionStatus>(
-			"/cartesian_motion_controller/status", 10, [this](CartesianMotionStatus::ConstSharedPtr m) {
-				cm_mode_ = m->mode;
-				cm_.touch();
-			});
 		sub_js_ = node_->create_subscription<sensor_msgs::msg::JointState>(
 			"/joint_states", 10, [this](sensor_msgs::msg::JointState::ConstSharedPtr) { js_.touch(); });
 		sub_ee_ = node_->create_subscription<geometry_msgs::msg::PoseStamped>(
@@ -148,7 +141,7 @@ private:
 		msg.header.stamp = node_->now();
 		const bool paused = paused_value_ && !pause_.silent(now, 1.0);
 		if (was_paused_ && !paused) {
-			cm_.last = js_.last = ee_.last = now;
+			js_.last = ee_.last = now;
 			for (auto & entry : hosts_) entry.second.source.last = now;
 		}
 		was_paused_ = paused;
@@ -166,12 +159,6 @@ private:
 		const auto system = [&](const std::string & name, ErrCode code) {
 			append(msg.system_locations, msg.system_codes, msg.system_counts, name, code, system_counts_[name]);
 		};
-		if (names_.empty() || cm_.seen) {
-			ErrCode code = ErrCode::NONE;
-			if (cm_mode_ != CartesianMotionStatus::INACTIVE && cm_.silent(now, 2.0)) code = ErrCode::CM_SILENT;
-			else if (cm_mode_ == CartesianMotionStatus::DEGRADED) code = ErrCode::CM_DEGRADED;
-			system("cm", code);
-		}
 		system("joint_states", js_.silent(now, js_timeout_) ? ErrCode::JS_DROPOUT : ErrCode::NONE);
 		if (names_.empty() || ee_.seen)
 			system("ee_state", ee_.silent(now, 1.0) ? ErrCode::EE_DROPOUT : ErrCode::NONE);
@@ -215,11 +202,9 @@ private:
 	std::map<std::string, ErrCode> buses_;
 	std::set<std::string> ready_;
 	std::map<std::string, uint64_t> system_counts_, device_counts_, bus_counts_;
-	Source cm_, js_, ee_, pause_;
-	uint8_t cm_mode_{CartesianMotionStatus::INACTIVE};
+	Source js_, ee_, pause_;
 	bool paused_value_{false}, was_paused_{false};
 	rclcpp::Subscription<Dynamic>::SharedPtr sub_dynamic_;
-	rclcpp::Subscription<CartesianMotionStatus>::SharedPtr sub_cm_;
 	rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr sub_js_;
 	rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr sub_ee_;
 	rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr paused_sub_;
