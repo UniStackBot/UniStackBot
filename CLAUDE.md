@@ -40,10 +40,10 @@
   - `unistackbot_interface`：ROS 2 消息 / 服务 / Action 单一事实源，包位于 `unistackbot_interfaces` 仓根目录；
   - `unistackbot_builtin_plugins` 提供 joint_position_adapter 和 external_algorithm_adapter。ControlAlgorithm 使用纯 C 导出宏与 dlopen，保留 ABI v5。新插件优先继承 AlgorithmBase，算法层禁止引入 pluginlib。控制器自身仍由 controller_interface 注册。内置插件使用纯 CMake，准入工具用 QUALIFY_ONLY 独立构建。跨进程示例复用 unistackbot_demo.RobotClient。接口和内置插件禁止依赖运动学仓。
   - `unistackbot_algorithm`：可选运动学 SDK（`IkSolver`、`urdf_fk`、`WholeBodySolver`、`ChassisSolver`）；
-  - `unistackbot_algorithm_solvers`：纯通用/开源实现（`analytic_piper`、`analytic_stationlite`、`trac_ik_solver`、`dualarm_dls`、`n_steer`）。
+  - `unistackbot_algorithm_solvers`：纯通用/开源实现（`analytic_piper`、`trac_ik_solver`、`dualarm_dls`、`n_steer`）。
 - **控制、描述与编排**：
   - `unistackbot_controller`：`UnifiedController` + `AlgorithmRuntime`（独立零 ROS 目标 `unistackbot_algorithm_runtime`，支持异步三槽交接与同步步进）、检测到 FK 库时可选的只读末端广播器 `ee_state_broadcaster` 与插件准入工具 `qualify_algorithm_plugin`。关节反馈使用标准 `joint_state_broadcaster`；
-  - `unistackbot_description`：仓内参考机型 `arms/{piper,stationlite}`、`mobile_manipulators/r1_pro` 与 `humanoids/g1`。G1 默认全身合一，五域验收显式传 `mode:=split`。**本仓不内置 MOS URDF/mesh**；
+  - `unistackbot_description`：仓内参考机型 `arms/{piper,xarm7}`（含 `xarm7_dual`）、`mobile_manipulators/r1_pro` 与 `humanoids/g1`。G1 默认全身合一，五域验收显式传 `mode:=split`。**本仓不内置 MOS URDF/mesh**；
   - `unistackbot_bringup`：整机唯一入口 `robot.launch.py`，按 `unistackbot_robots` 资源索引 或仓外 `config:=` 装配。保留 `supervisor_node` 与通用 `deploy/2` 装配器 `recipe_assembly.py` / `deploy_assemble.py`；
   - `unistackbot_moveit_config`（历史试点，尚未接入统一宿主）、`unistackbot_demo`（提供 `demo_host_client.py`、`demo_joint_stream.py` 与 `demo_external_algorithm.py`）、`unistackbot_tool`（MCAP 录制 `record_verify.sh` v1.3，自动发现活跃 `UnifiedController` 话题）。
 - **真机总线与硬件抽象（零 ROS 底层 + 单一 ROS 组合根）**：
@@ -104,7 +104,7 @@ bash unistackbot_controller/unified_controller/test/run_slot_runtime_test.sh
 ros2 launch unistackbot_bringup robot.launch.py robot:=piper backend:=mock   # 或 backend:=mujoco
 bash test/run_all.sh                          # 独立 ROS 域串行执行 10 条 E2E，以下命令供单项复测
 bash test/e2e/verify_host_sim2real.sh              # Piper mock + MuJoCo 同构 + 失鲜保护恢复
-bash test/e2e/verify_host_morphology_switch.sh     # StationLite 分开双宿主 ↔ 合一单宿主热切
+bash test/e2e/verify_host_morphology_switch.sh     # xArm 7 双臂 分开双宿主 ↔ 合一单宿主热切
 bash test/e2e/smoke_sim_control.sh                 # /sim_control 冒烟回归
 ```
 

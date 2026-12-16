@@ -59,15 +59,16 @@ ros2 run unistackbot_demo demo_joint_stream.py --controller piper_controller --c
 ```bash
 ros2 launch unistackbot_bringup robot.launch.py robot:=piper backend:=mujoco
 ros2 launch unistackbot_bringup robot.launch.py robot:=piper backend:=gz
-ros2 launch unistackbot_bringup robot.launch.py robot:=stationlite backend:=mock mode:=split
+ros2 launch unistackbot_bringup robot.launch.py robot:=xarm7 backend:=mujoco
+ros2 launch unistackbot_bringup robot.launch.py robot:=xarm7_dual backend:=mock mode:=split
 ros2 launch unistackbot_bringup robot.launch.py robot:=r1_pro backend:=mock mode:=split
 ros2 launch unistackbot_bringup robot.launch.py robot:=g1 backend:=mock mode:=split
 ```
 
-StationLite 分开时左右各 6 轴。R1 Pro 的双臂、躯干、底盘共 24 轴，转向使用位置，驱动轮使用速度。G1 的双腿、腰和双臂共 29 轴，MuJoCo 使用固定骨盆台架。三款多宿主机型都可用 `mode:=single` 直接合一启动。运行中先停止发送目标，在终端 B 只执行对应机型的命令，以同一个严格切换请求交接资源。
+xArm 7 双臂 分开时左右各 7 轴。R1 Pro 的双臂、躯干、底盘共 24 轴，转向使用位置，驱动轮使用速度。G1 的双腿、腰和双臂共 29 轴，MuJoCo 使用固定骨盆台架。三款多宿主机型都可用 `mode:=single` 直接合一启动。运行中先停止发送目标，在终端 B 只执行对应机型的命令，以同一个严格切换请求交接资源。
 
 ```bash
-# StationLite
+# xArm 7 双臂
 ros2 control switch_controllers --strict --deactivate left_arm_controller right_arm_controller --activate dual_arm_controller
 ros2 control list_controllers --claimed-interfaces
 ros2 control switch_controllers --strict --deactivate dual_arm_controller --activate left_arm_controller right_arm_controller

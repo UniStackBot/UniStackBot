@@ -8,7 +8,7 @@
 
 - **删除 `host.launch.py`（不留转发壳）**，直接确立唯一官方入口 **`unistackbot_bringup/launch/robot.launch.py`**（同步更新既有验收脚本引用；旧 `sim`/`control`/`ign`/`mujoco` launch 退为 legacy 回归用）。
 - **核心参数面板**：
-  - `robot`：机型（必填，如 `piper`、`stationlite`）
+  - `robot`：机型（必填，如 `piper`、`xarm7_dual`）
   - `backend`：`mock` | `mujoco` | `gz` | `real`（默认 `mock`）
   - `algorithm_mode`：`internal`（内部 C++ 插件）| `external`（外部 Topic 算法，默认 `internal`）
   - `mode`：`single` | `split`（分开多宿主 / 合一单宿主，默认 `single`）

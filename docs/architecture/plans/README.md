@@ -8,7 +8,7 @@
 | P0 架构边界收口 | [Codex P0 框架/产品边界任务单](codex_p0_framework_product_boundary_task.md) | 确立 19 纯通用框架包 + 1 产品示范包 `mos_compat` 单向边界，迁出 bringup/solvers 中全部 MOS 资产，恢复原生包发现并归档旧 RC-00R 计划（已通过审核） |
 | P1-A 包依赖规范化 | [Codex P1-A 包依赖规范化任务单](codex_p1a_package_deps_task.md) | 将 `unistackbot_common` 升格为零 ROS 纯 CMake 包导出 `ruckig`，清零全仓跨包 `../` 直引与反向依赖（已通过审核） |
 | P2-A1 ABI v3 与多形态宿主 | [Codex P2-A1 任务单](codex_p2a1_abi_v3_and_universal_host_task.md) | 落地运行期可配置容量（POD Span + Slot Arena，ABI v3）、多通道命令、非关节传感器观测与 `health_source_mode`（已通过审核） |
-| P2-A2 Sim2Real 同构与双闭环 | [Codex P2-A2 任务单](codex_p2a2_sim2real_parity_and_demos_task.md) | 升级 `SimControlHardware` 健康/多通道/延迟失鲜注入，落地 `robot.launch.py` 与 `piper` Sim2Real + `stationlite` 分开/合一热切闭环（已通过审核） |
+| P2-A2 Sim2Real 同构与双闭环 | [Codex P2-A2 任务单](codex_p2a2_sim2real_parity_and_demos_task.md) | 升级 `SimControlHardware` 健康/多通道/延迟失鲜注入，落地 `robot.launch.py` 与 `piper` Sim2Real + 双臂 分开/合一热切闭环（已通过审核） |
 | P2-B + P3 最终收口 | [Codex P2-B + P3 任务单](codex_p2b_p3_final_convergence_task.md) | 补齐 `RobotSystem` 三主站注册与硬件单测、增强 `rt_tune`/`ulog` 并新增 `rt_stats`/`rt_filter`、升级 MCAP 录制与开发者主文档（已通过审核） |
 | P4 统一入口与内外算法接入 | [Codex P4 任务单](codex_p4_unified_entrypoint_and_algorithm_access_task.md) | 唯一入口 `robot.launch.py`、ABI v4 + `InterfaceReference.msg` + `observation_values`、`external_algorithm_adapter`、整机/单宿主急停预留接口与内外热切（已通过审核） |
 | P5 配置标准化与对外接口总文档 | [Codex P5 任务单](codex_p5_config_schema_and_external_api_doc_task.md) | 落地 `robots/<robot>/robot.yaml` 分层配置（覆盖内置机型与外部 `config:=`）、消除 `robot.launch.py` 机型硬编码，并整理权威 [对外 ROS 接口手册](../interfaces/external_ros_api.md)（已通过审核） |
@@ -31,6 +31,7 @@
 | P22 外部算法减负：`AlgorithmBase`、纯 `dlopen` 导出与 Python `RobotClient` | [Codex P22 任务单](codex_p22_algorithm_base_dlopen_and_robot_client_task.md) | 在 `unistackbot_contract` 新增纯 C 导出宏 `UNISTACKBOT_EXPORT_ALGORITHM` 与零分配托管基类 `AlgorithmBase`，全面切换纯 `dlopen` 加载（消灭算法插件侧 `pluginlib`/`plugin.xml` 并让 `qualify_algorithm_plugin` 零 ROS），并在 `unistackbot_demo` 提供极薄 Python `RobotClient` 客户端（已通过审核） |
 | P23 跨仓四层声明式配置体系与权威字段字典 | [Codex P23 任务单](codex_p23_cross_repo_declarative_config_task.md) | 落地跨仓声明式配置编译器（`unistackbot.robot/2`、URDF 单源限位与软限位收紧门禁、纯 CMake 3 级 `package://` 解析、`ament_index` 自动跨仓发现、`dump_robot_config.py`），将 4 款机型精简配置迁入 `unistackbot_robots` 实现主框架仓 0 机型配置，并补齐完整配置字段手册（已通过审核） |
 | P23-Fix 机型硬件与总线配置归口 | [Codex P23-Fix 任务单](codex_p23_fix_hardware_robot_config_consolidation_task.md) | 按机型合并总线与软限位，统一块状 YAML，支持仓外硬件预设兜底与省略（已通过审核） |
-| P24 多总线硬件配置与独立加载器 | [Codex P24 任务单](codex_p24_hardware_v2_bus_schema_and_loader_task.md) | hardware/2 多总线编译、真机 RobotSystem 自动生成、纯几何 UDP 闭环和零 ROS C++ 加载器（待独立审核） |
+| P24 多总线硬件配置与独立加载器 | [Codex P24 任务单](codex_p24_hardware_v2_bus_schema_and_loader_task.md) | hardware/2 多总线编译、真机 RobotSystem 自动生成、纯几何 UDP 闭环和零 ROS C++ 加载器（已通过审核） |
+| P25 xArm 7 单双臂接入 | [Codex P25 任务单](codex_p25_purge_%73tationlite_and_onboard_xarm7_task.md) | 清理旧模型与历史资产，验证七轴单臂及十四轴双臂（待独立审核） |
 
-本目录保留 P0–P24（含 P23-Fix） 执行任务单；更早历史记录可通过 Git 提交历史追溯。
+本目录保留 P0–P25（含 P23-Fix） 执行任务单；更早历史记录可通过 Git 提交历史追溯。

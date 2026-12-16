@@ -9,7 +9,7 @@
 ```bash
 ros2 launch unistackbot_bringup robot.launch.py robot:=piper backend:=mock use_rviz:=false
 ros2 launch unistackbot_bringup robot.launch.py robot:=piper backend:=mujoco
-ros2 launch unistackbot_bringup robot.launch.py robot:=stationlite mode:=split use_supervisor:=true
+ros2 launch unistackbot_bringup robot.launch.py robot:=xarm7_dual mode:=split use_supervisor:=true
 ros2 launch unistackbot_bringup robot.launch.py robot:=r1_pro mode:=single algorithm_mode:=external
 ros2 launch unistackbot_bringup robot.launch.py robot:=g1 backend:=mock mode:=split use_supervisor:=true
 ```

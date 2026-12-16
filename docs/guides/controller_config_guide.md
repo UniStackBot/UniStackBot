@@ -68,7 +68,7 @@ limits:
 
 ### 总线段 buses.<名称>
 
-每个名称在 XML 中成为一个独立 system 的名字，段的声明次序决定生成次序。只输出挂有轴或带 `board_layout_file` 的总线，完全没有可装配总线时拒绝。四份[内置接线示例](https://github.com/UniStackBot/unistackbot_hardware/tree/unistackbot_22.04/bus/config/robots)使用 CAN，段数依次为 Piper 1、StationLite 2、R1 Pro 4、G1 2。示例协议与地址须按实物复核。
+每个名称在 XML 中成为一个独立 system 的名字，段的声明次序决定生成次序。只输出挂有轴或带 `board_layout_file` 的总线，完全没有可装配总线时拒绝。五份[内置接线示例](https://github.com/UniStackBot/unistackbot_hardware/tree/unistackbot_22.04/bus/config/robots)使用 CAN，段数依次为 Piper 1、xarm7 1、xarm7_dual 2、R1 Pro 4、G1 2。示例协议与地址须按实物复核。
 
 |字段|类型、默认及校验|输出与消费位置|
 |---|---|---|
@@ -125,7 +125,7 @@ limits:
 
 real 按 `real_description`、`description.real`、`description.sim` 顺序选择几何入口。编译器展开一次，移除旧控制块和 Gazebo 控制插件，按总线生成 RobotSystem。命令通道来自 defaults 和 resource_overrides，每轴同时提供 position、velocity、effort、feedback_valid 与 feedback_stamp。通过 `allow_legacy_motion_params=true` 使用编译后的逐轴 motion。禁动轴仍保留在物理拓扑，但 RobotSystem 不导出命令接口，部署时需同步调整活动控制器资源。自动生成仅覆盖关节；自定义传感器块应沿用旧版显式描述。
 
-运行 `ros2 run unistackbot_bringup dump_robot_config.py --robot stationlite --backend real` 审阅 buses、loaded_files、limits 和控制器绑定。该命令不打开设备。独立 C++ 加载器只读取 hardware/2，输出按序的 RawBusSpec，未提供 URDF 时只传递显式 max_velocity。独立程序负责命令权限和限位执行。
+运行 `ros2 run unistackbot_bringup dump_robot_config.py --robot xarm7_dual --backend real` 审阅 buses、loaded_files、limits 和控制器绑定。该命令不打开设备。独立 C++ 加载器只读取 hardware/2，输出按序的 RawBusSpec，未提供 URDF 时只传递显式 max_velocity。独立程序负责命令权限和限位执行。
 
 ### unistackbot.hardware/1 兼容
 

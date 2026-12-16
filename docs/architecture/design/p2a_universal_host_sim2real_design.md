@@ -116,4 +116,4 @@ command_bindings:
 ## 5. 分批执行计划
 
 - **P2-A1**（[codex_p2a1_abi_v3_and_universal_host_task.md](../plans/codex_p2a1_abi_v3_and_universal_host_task.md)）：ABI v3 可配置容量契约 + `AlgorithmRuntime` Arena + `UnifiedController` 多通道/非关节观测/`health_source_mode` + `joint_position_adapter` 同步升级 + 60 轴/多通道/IMU 离线 TSan 单测。
-- **P2-A2**（[codex_p2a2_sim2real_parity_and_demos_task.md](../plans/codex_p2a2_sim2real_parity_and_demos_task.md)）：`SimControlHardware` Sim2Real 同构升级 + 通用 `robot.launch.py` + `piper`（mock/MuJoCo 同构 + 失鲜保护恢复）与 `stationlite`（分开双宿主 ↔ 合一单宿主热切）两条零外部依赖官方闭环验证。
+- **P2-A2**（[codex_p2a2_sim2real_parity_and_demos_task.md](../plans/codex_p2a2_sim2real_parity_and_demos_task.md)）：`SimControlHardware` Sim2Real 同构升级 + 通用 `robot.launch.py` + `piper`（mock/MuJoCo 同构 + 失鲜保护恢复）与 双臂（分开双宿主 ↔ 合一单宿主热切）两条零外部依赖官方闭环验证。

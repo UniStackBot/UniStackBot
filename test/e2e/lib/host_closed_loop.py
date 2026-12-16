@@ -11,6 +11,7 @@ from ament_index_python.packages import get_package_prefix
 from controller_manager_msgs.srv import ListControllers, ListHardwareComponents
 from sensor_msgs.msg import JointState
 from rclpy.qos import qos_profile_sensor_data
+from unistackbot_interface.srv import EmergencyStop
 from unistackbot_sim_control.srv import SetFeedbackValid
 
 sys.path.insert(0, str(Path(get_package_prefix('unistackbot_demo')) / 'lib/unistackbot_demo'))
@@ -56,6 +57,11 @@ class Checks:
         client.stream(names, targets)
         self.wait(lambda: self.matches(names, targets, tol), 'stream tracked ' + names[0])
 
+    def admit(self, client, names, targets):
+        assert len(names) == len(targets)
+        reply = client.submit(0, names, targets)
+        assert reply.admission in (0, 1) and reply.reason_code == 0, (names[0], reply)
+
     def switch(self, old, new, clients):
         self.max_jump = 0
         before = self.positions.copy()
@@ -72,11 +78,13 @@ class Checks:
         states = {c.name: c.state for c in response.controller}
         assert all(states[n] == 'active' for n in new) and all(states[n] == 'inactive' for n in old), states
         claims = [i for c in response.controller if c.name in new for i in c.claimed_interfaces]
-        assert len(set(claims)) == len(claims) == 12, claims
+        assert len(set(claims)) == len(claims) == 14, claims
+        assert set(claims) == {f"{side}_joint{i}/position" for side in ("left", "right") for i in range(1, 8)}
+        assert all(not c.claimed_interfaces for c in response.controller if c.name in old)
         self.wait(lambda: all(c.state and c.state.anchored == (n in new)
                               for n,c in zip(['left_arm_controller','right_arm_controller','dual_arm_controller'], clients)), 'ownership exchanged')
         assert self.max_jump < .02 and self.matches(before, before.values(), .02), (self.max_jump, before, self.positions)
-        print('PASS strict switch, 12 unique claims, maximum sample jump', self.max_jump)
+        print('PASS strict switch, 14 unique claims, maximum sample jump', self.max_jump)
 
 
 def piper(check, inject):
@@ -120,23 +128,60 @@ def piper(check, inject):
         check.track(client, names, moving)
 
 
+def verify_backend(check, client):
+    service = check.node.create_client(ListHardwareComponents, '/controller_manager/list_hardware_components')
+    components = client.call(service, ListHardwareComponents.Request()).component
+    plugin = ('mujoco_ros2_control/MujocoSystemInterface' if sys.argv[2] == 'mujoco'
+              else 'unistackbot_sim_control/SimControlHardware')
+    assert any(c.class_type == plugin and c.state.label == 'active' for c in components), components
+    print('PASS active hardware', plugin)
+
+
+def single_arm(check):
+    client = check.host('xarm7_controller')
+    verify_backend(check, client)
+    names = [f'joint{i}' for i in range(1, 8)]
+    target = [.16, .18, -.17, .13, .12, .14, .09]
+    check.track(client, names, target, .004)
+    client.stream(names, [0.] * 7)
+    check.wait(lambda: check.positions['joint1'] < .14, 'moving before emergency stop')
+    assert client.call(client.estop, EmergencyStop.Request(enable=True)).success
+    check.wait(lambda: client.state.protection_latched, 'emergency stop latched')
+    assert not client.recover().accepted
+    assert client.submit(0, names, target).reason_code == 13
+    hold = [check.positions[n] for n in names]
+    start = check.samples
+    check.wait(lambda: check.samples > start + 40, 'hold samples')
+    assert check.matches(names, hold, .02) and check.positions['joint1'] > .03, check.positions
+    assert client.call(client.estop, EmergencyStop.Request(enable=False)).success
+    assert client.recover().accepted
+    check.wait(lambda: not client.state.protection_latched, 'two-step recovery')
+    check.track(client, names, target, .004)
+
+
 def morphology(check):
     left, right = [check.host(side+'_arm_controller') for side in ('left','right')]
     dual = check.host('dual_arm_controller', False)
+    verify_backend(check, left)
     clients = [left,right,dual]
-    l, r = [[f'{side}_joint{i}' for i in range(1,7)] for side in ('left','right')]
+    l, r = [[f'{side}_joint{i}' for i in range(1,8)] for side in ('left','right')]
     right_start = [check.positions[n] for n in r]
-    a, b = [.16,.18,-.17,.13,.12,.14], [-.16,.16,-.16,-.13,-.12,-.14]
-    check.track(left,l,a,.004)
+    a, b = [.16,.18,-.17,.13,.12,.14,.09], [-.16,.16,-.16,.23,-.12,-.14,-.09]
+    check.admit(left, l, a)
+    check.wait(lambda: check.matches(l, a, .004), 'left tracked')
     assert check.matches(r,right_start,.004)
-    check.track(right,r,b,.004)
+    check.admit(right, r, b)
+    check.wait(lambda: check.matches(r, b, .004), 'right tracked')
     assert check.matches(l,a,.004)
     split = ['left_arm_controller','right_arm_controller']
     check.switch(split,['dual_arm_controller'],clients)
-    check.track(dual,l+r,b+a,.004)
+    check.admit(dual, l+r, b+a)
+    check.wait(lambda: check.matches(l+r, b+a, .004), 'dual tracked')
     check.switch(['dual_arm_controller'],split,clients)
-    check.track(left,l,a,.004)
-    check.track(right,r,b,.004)
+    check.admit(left, l, a)
+    check.admit(right, r, b)
+    check.wait(lambda: check.matches(l, a, .004) and check.matches(r, b, .004),
+               'concurrent 7 + 7 tracking after split')
 
 
 if __name__ == '__main__':
@@ -146,6 +191,8 @@ if __name__ == '__main__':
         check = Checks(node)
         if sys.argv[1] == 'switch':
             morphology(check)
+        elif sys.argv[1] == "single":
+            single_arm(check)
         else:
             piper(check, sys.argv[1] == 'inject')
     finally:

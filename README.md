@@ -4,18 +4,28 @@
 
 环境安装章节中的启动调优脚本现位于 [test/bench/rt_tune_boot.sh](test/bench/rt_tune_boot.sh)。
 
-UniStackBot 是面向 ROS 2 Humble 的多形态实时控制框架。上层程序把关节目标发给 `UnifiedController`，宿主通过 ABI v5 加载 C++ 算法插件，再把参考值写入 ros2_control 接口。Piper 的运动学仿真和 MuJoCo 共用同一个客户端；StationLite 可以把左右臂分别交给两个宿主，也可以在运行时把 12 个位置接口原子交接给一个宿主。
+**UniStackBot** 是一套以机器人模型和统一控制契约为基础、以纯 C++ 实时控制能力为核心、支持多机器人形态、多控制流派及多硬件与仿真后端的机器人统一实时控制框架。
+
+对上提供 **VLA、RL 和传统控制**的统一接入能力；对下提供**工业总线、设备协议与仿真后端**的统一执行能力；通过 **ROS 2** 和 **`ros2_control`** 接入机器人软件生态，同时保留核心控制能力与硬件总线栈独立运行的能力。
+
+> **核心架构目标**：最关键的架构目标不是开发更多机器人功能，而是建立稳定的核心控制能力，使**机器人形态、控制流派、通信协议和执行后端**的变化，不必不断向核心框架传播。
+
+| 变化维度 | 稳定隔离边界 | 核心不感知变化的方式 |
+|---|---|---|
+| **机器人形态** | `unistackbot.robot/2` + URDF 单源 + 动态资源绑定 | 无机型与自由度硬编码（单臂 / 双臂 / 轮式双臂 / 29 轴人形共用同一套控制器） |
+| **控制流派** | ABI v5 + `AlgorithmBase` 纯 `dlopen` + `RobotClient` | 传统控制、RL、VLA 全部落在契约之外，支持进程内实时插件与跨进程高频流热切 |
+| **通信协议** | `unistackbot.hardware/2` + `MasterBase` / `ProtocolCore` / `NodeSafety` | 新总线与设备协议按工厂插件式扩展，不修改 `RobotSystem` 与控制核心 |
+| **执行后端** | 同构硬件状态契约（`feedback_valid` / `feedback_stamp`） | Mock / MuJoCo / Gazebo / 真机同构切换，上层控制器与算法零感知 |
 
 ```mermaid
 flowchart TD
-  Client[Python / C++ 客户端] -->|command / submit_command| Host[UnifiedController]
-  Host -->|state| Client
-  Host <-->|观测 / 参考值| Plugin[ControlAlgorithm 插件]
-  Host <-->|ros2_control 接口| HW[ResourceManager]
-  HW --> Mock[运动学仿真]
-  HW --> Physics[MuJoCo / Gazebo]
-  HW --> Real[RobotSystem]
-  Real --> Bus[Serial / CAN FD / UDP]
+  Upper["VLA / RL / 传统控制"] -->|跨进程: RobotClient / ROS 2 Topic & Service| Host["UnifiedController (ROS 2 / ros2_control 生态接入)"]
+  Upper -->|进程内: AlgorithmBase + 纯 dlopen| Core["纯 C++ 实时控制核心 (AlgorithmRuntime / ABI v5 / unistackbot_common)"]
+  Host <--> Core
+  Host <-->|ros2_control 统一接口| HW["ResourceManager"]
+  HW --> Sim["仿真后端: Mock / MuJoCo / Gazebo"]
+  HW --> Real["RobotSystem (协议中立)"]
+  Real --> Bus["零 ROS 硬件栈: Serial / CAN-FD / UDP (支持独立运行)"]
 ```
 
 ## 六仓工作区
@@ -25,7 +35,7 @@ flowchart TD
 | [unistackbot_common](https://github.com/UniStackBot/unistackbot_common) | 2 | 实时组件和 ABI v5 契约 |
 | [unistackbot_interfaces](https://github.com/UniStackBot/unistackbot_interfaces) | 1 | ROS 2 消息、服务与动作 |
 | [unistackbot_hardware](https://github.com/UniStackBot/unistackbot_hardware) | 6 | 总线、协议、状态机与三主站 |
-| [unistackbot_robots](https://github.com/UniStackBot/unistackbot_robots) | 2 | 四款机器人描述与 MoveIt 配置 |
+| [unistackbot_robots](https://github.com/UniStackBot/unistackbot_robots) | 2 | 五款机器人描述与 MoveIt 配置 |
 | [UniStackBot](https://github.com/UniStackBot/UniStackBot) | 9 | 控制器、内置算法、整机集成、仿真、启动和验收 |
 | [unistackbot_algorithms](https://github.com/UniStackBot/unistackbot_algorithms) | 2 | 运动学与参考求解器，可按需加入 |
 
@@ -267,7 +277,7 @@ ros2 run unistackbot_demo demo_external_algorithm.py --controller piper_external
 
 [跨仓配置手册](docs/guides/controller_config_guide.md)说明各层参数及生效范围。总线、RobotSystem 参数与软限位统一由[硬件仓](https://github.com/UniStackBot/unistackbot_hardware/tree/unistackbot_22.04/bus/config/robots)按机型维护。运行 `ros2 run unistackbot_bringup dump_robot_config.py --robot piper` 可在启动前核验资源、限位与配置来源。
 
-[机器人仓](https://github.com/UniStackBot/unistackbot_robots/tree/unistackbot_22.04/unistackbot_description/robots)的四款机型（`piper`、`stationlite`、`r1_pro`、`g1`）各自维护一份 `robots/<robot>/robot.yaml`。仓外产品可用 `ros2 launch unistackbot_bringup robot.launch.py config:=/path/to/robot.yaml` 加载自有模型与宿主配置。完整字段、QoS、错误码及可运行的配置示例见[对外 ROS 接口手册](docs/architecture/interfaces/external_ros_api.md)。
+[机器人仓](https://github.com/UniStackBot/unistackbot_robots/tree/unistackbot_22.04/unistackbot_description/robots)的五款机型（`piper`、`xarm7`、`xarm7_dual`、`r1_pro`、`g1`）各自维护一份 `robots/<robot>/robot.yaml`。仓外产品可用 `ros2 launch unistackbot_bringup robot.launch.py config:=/path/to/robot.yaml` 加载自有模型与宿主配置。完整字段、QoS、错误码及可运行的配置示例见[对外 ROS 接口手册](docs/architecture/interfaces/external_ros_api.md)。
 
 ## 开发文档
 

@@ -1,6 +1,6 @@
 # Sim-to-Real 后端切换与验证
 
-仓内提供 `piper`、`stationlite`、`r1_pro` 和 `g1`，四款机型均支持 `mock` 与 `mujoco`。通过 `robot:=<机型>` 选择清单。仓外使用 `config:=/path/to/robot.yaml`，在 description 指定模型，在 modes 指定每组待激活和待命的宿主。见[配置规范与接口手册](../architecture/interfaces/external_ros_api.md)。
+仓内提供 `piper`、`xarm7`、`xarm7_dual`、`r1_pro` 和 `g1`，五款机型均支持 `mock` 与 `mujoco`。通过 `robot:=<机型>` 选择清单。仓外使用 `config:=/path/to/robot.yaml`，在 description 指定模型，在 modes 指定每组待激活和待命的宿主。见[配置规范与接口手册](../architecture/interfaces/external_ros_api.md)。
 
 G1 使用 `robot:=g1 backend:=mujoco` 验证悬吊台架，默认全身合一。加 `mode:=split` 启用五域。当前清单未配置 real。浮基座与台架的执行器差异见[模型说明](https://github.com/UniStackBot/unistackbot_robots/blob/unistackbot_22.04/unistackbot_description/humanoids/g1/README.md)。
 
@@ -48,7 +48,7 @@ ros2 run unistackbot_demo demo_host_client.py piper_controller recover
 ## 双臂交接
 
 ```bash
-ros2 launch unistackbot_bringup robot.launch.py robot:=stationlite backend:=mock mode:=split
+ros2 launch unistackbot_bringup robot.launch.py robot:=xarm7_dual backend:=mock mode:=split
 ```
 
 在第二个终端依次执行。每次 switch 同时指定释放方和接管方：

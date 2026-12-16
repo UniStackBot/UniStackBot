@@ -16,7 +16,7 @@ bash test/run_all.sh
 |---|---|
 | smoke_sim_control.sh | Piper 暂停、注入、夹爪联动、复位及轨迹跟踪 |
 | verify_host_sim2real.sh | mock 与 MuJoCo 跟踪，反馈失鲜和恢复 |
-| verify_host_morphology_switch.sh | StationLite 双臂分开与合一热切 |
+| verify_host_morphology_switch.sh | xarm7 跟踪、急停和恢复，xarm7_dual 分治与合一双向热切，两者均测 mock 和 MuJoCo |
 | verify_unified_access.sh | 外部闭环、断流和内外宿主切换 |
 | verify_real_estop_loopback.sh | 本机 UDP 帧中的使能位、锁位、拒绝新命令与恢复 |
 | verify_flight_recorder.sh | 自动和手动抓窗、MCAP 回读 |

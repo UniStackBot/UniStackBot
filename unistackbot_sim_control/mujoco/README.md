@@ -1,6 +1,6 @@
 # unistackbot_mujoco — MuJoCo 集成层 (第三条控制链)
 
-> 当前内置机型为 piper、stationlite、r1_pro 和 g1。统一入口示例为 `ros2 launch unistackbot_bringup robot.launch.py robot:=piper backend:=mujoco`。下文的 xarm7 和旧启动命令为历史记录。
+> 当前内置机型为 piper、xarm7、xarm7_dual、r1_pro 和 g1。统一入口示例为 `ros2 launch unistackbot_bringup robot.launch.py robot:=piper backend:=mujoco`。下文的 xarm7 和旧启动命令为历史记录。
 
 G1 使用 `robot:=g1 backend:=mujoco` 启动 29 轴悬吊台架。默认全身控制，五域用 `mode:=split`。浮基座模型保留上游力矩执行器，详见[模型说明](https://github.com/UniStackBot/unistackbot_robots/blob/unistackbot_22.04/unistackbot_description/humanoids/g1/README.md)。
 

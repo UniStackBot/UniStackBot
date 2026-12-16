@@ -1,6 +1,6 @@
 # unistackbot_gazebo
 
-> 当前内置机型为 piper、stationlite、r1_pro 和 g1。统一入口示例为 `ros2 launch unistackbot_bringup robot.launch.py robot:=piper backend:=gz`。下文的 xarm7 和旧启动命令为历史记录。
+> 当前内置机型为 piper、xarm7、xarm7_dual、r1_pro 和 g1。统一入口示例为 `ros2 launch unistackbot_bringup robot.launch.py robot:=piper backend:=gz`。下文的 xarm7 和旧启动命令为历史记录。
 
 G1 的 [验收脚本](../../test/e2e/verify_g1_humanoid.sh) 检查 29 个位置接口和 Gazebo 插件展开，未验证 Gazebo 动态平衡。
 

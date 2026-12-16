@@ -7,7 +7,8 @@
 | 机型 | 参考点 |
 |---|---|
 | [Piper](https://github.com/UniStackBot/unistackbot_robots/tree/unistackbot_22.04/unistackbot_description/robots/piper/) | 单臂、夹爪、mimic 与内外宿主 |
-| [StationLite](https://github.com/UniStackBot/unistackbot_robots/tree/unistackbot_22.04/unistackbot_description/robots/stationlite/) | 双臂分域与合一切换 |
+| [xarm7](https://github.com/UniStackBot/unistackbot_robots/tree/unistackbot_22.04/unistackbot_description/robots/xarm7/) | 七轴单臂与外部控制 |
+| [xarm7_dual](https://github.com/UniStackBot/unistackbot_robots/tree/unistackbot_22.04/unistackbot_description/robots/xarm7_dual/) | 双臂分域与合一切换 |
 | [R1 Pro](https://github.com/UniStackBot/unistackbot_robots/tree/unistackbot_22.04/unistackbot_description/robots/r1_pro/) | 轮式底盘与多通道、逐资源停止 |
 | [G1](https://github.com/UniStackBot/unistackbot_robots/tree/unistackbot_22.04/unistackbot_description/robots/g1/) | 双足人形五域与全身切换、29 轴限位对账 |
 

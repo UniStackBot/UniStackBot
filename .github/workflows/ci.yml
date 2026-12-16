@@ -52,7 +52,7 @@ jobs:
           source /opt/ros/humble/setup.bash
           source install/setup.bash
           python3 -m unittest discover -s src/UniStackBot/unistackbot_bringup/test -v
-          for robot in piper stationlite r1_pro g1; do
+          for robot in piper xarm7 xarm7_dual r1_pro g1; do
             ros2 run unistackbot_bringup dump_robot_config.py --robot "$robot" --format json > "$robot.json"
             grep -Fq "/share/unistackbot_bus/config/robots/$robot/default.yaml" "$robot.json"
           done

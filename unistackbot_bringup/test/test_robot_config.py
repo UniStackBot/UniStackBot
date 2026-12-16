@@ -52,8 +52,8 @@ class RobotConfigTest(unittest.TestCase):
         return load_robot(self.share, config=str(self.path), **kwargs)
 
     def test_builtin_modes(self):
-        for name in ('piper', 'stationlite', 'r1_pro', 'g1'):
-            for mode in (('single', 'split') if name in ('stationlite', 'r1_pro', 'g1') else ('single',)):
+        for name in ('piper', 'xarm7', 'xarm7_dual', 'r1_pro', 'g1'):
+            for mode in (('single', 'split') if name in ('xarm7_dual', 'r1_pro', 'g1') else ('single',)):
                 for algorithm_mode in ('internal', 'external'):
                     with self.subTest(name=name, mode=mode, algorithm_mode=algorithm_mode):
                         cfg = load_robot(self.share, robot=name, mode=mode, algorithm_mode=algorithm_mode)
@@ -129,16 +129,16 @@ class RobotConfigTest(unittest.TestCase):
             self.external()
 
     def test_shared_inline_budget(self):
-        for robot in ('stationlite', 'r1_pro', 'g1'):
+        for robot in ('xarm7_dual', 'r1_pro', 'g1'):
             with self.assertRaisesRegex(ValueError, '50%'):
                 load_robot(self.share, robot=robot, mode='split', execution_mode='inline_rt')
         site = self.root / 'site.yaml'
         site.write_text('runtime: {inline_rt_budget_us: 500}')
-        cfg = load_robot(self.share, robot='stationlite', mode='split', runtime_profile='inline_rt', overlay=str(site))
+        cfg = load_robot(self.share, robot='xarm7_dual', mode='split', runtime_profile='inline_rt', overlay=str(site))
         self.assertEqual(len(cfg.active), 2)
         site.write_text('runtime: {inline_rt_budget_us: 500}\ncontrollers: {left_arm_controller: {inline_rt_budget_us: 501}}')
         with self.assertRaisesRegex(ValueError, '50%'):
-            load_robot(self.share, robot='stationlite', mode='split', runtime_profile='inline_rt', overlay=str(site))
+            load_robot(self.share, robot='xarm7_dual', mode='split', runtime_profile='inline_rt', overlay=str(site))
 
     def test_supervisor(self):
         self.assertFalse(self.external().use_supervisor)
@@ -183,7 +183,7 @@ class RobotConfigTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'schema'):
             self.external()
         for kwargs in ({}, {'config': '/missing'}, {'robot': 'not_here'}):
-            with self.assertRaisesRegex(ValueError, 'available robots:.*g1.*piper.*r1_pro.*stationlite'):
+            with self.assertRaisesRegex(ValueError, 'available robots:.*g1.*piper.*r1_pro.*xarm7_dual'):
                 load_robot(self.share, **kwargs)
 
     def test_g1_limits_and_bindings(self):
@@ -228,6 +228,41 @@ class RobotConfigTest(unittest.TestCase):
                         expected = {n: limits[n] for n in names}
                     self.assertEqual({n: tuple(j[k] for k in keys) for n, j in joints.items()}, expected)
                 self.assertCountEqual(claimed, list(limits))
+
+    def test_xarm7_limits_and_bindings(self):
+        for robot, prefixes in [('xarm7', ['']), ('xarm7_dual', ['left_', 'right_'])]:
+            axes = [f'{prefix}joint{i}' for prefix in prefixes for i in range(1, 8)]
+            cfg = load_robot(self.share, robot=robot, backend='mujoco')
+            root = ET.fromstring(cfg.urdf_xml)
+            limits = {j.get('name'): tuple(float(j.find('limit').get(k))
+                                           for k in ('lower', 'upper', 'velocity'))
+                      for j in root.findall("joint[@type='revolute']")}
+            self.assertEqual(list(limits), axes)
+            keys = ('min', 'max', 'max_velocity')
+            control = root.find('ros2_control')
+            self.assertEqual({j.get('name'): tuple(float(j.findtext(f"param[@name='{k}']")) for k in keys)
+                              for j in control.findall('joint')}, limits)
+            mj = ET.parse(control.findtext("hardware/param[@name='mujoco_model']"))
+            for path, key, field in [('worldbody//joint', 'name', 'range'),
+                                     ('actuator/position', 'joint', 'ctrlrange')]:
+                rows = mj.findall(path)
+                self.assertEqual([e.get(key) for e in rows], axes)
+                for e in rows:
+                    self.assertEqual(tuple(map(float, e.get(field).split())), limits[e.get(key)][:2])
+            for mode in (['single', 'split'] if len(prefixes) == 2 else ['single']):
+                for algo in ('internal', 'external'):
+                    current = load_robot(self.share, robot=robot, mode=mode, algorithm_mode=algo)
+                    claimed = []
+                    for host in current.active:
+                        params = current.controllers[host]['ros__parameters']
+                        names = params['command_bindings']['resource']
+                        claimed.extend(names)
+                        self.assertEqual(params['estop_policies'], ['hold_position'] * len(names))
+                        private = current.private_configs[host]['joints']
+                        fields = keys if algo == 'internal' else ('min_pos', 'max_pos', 'max_vel')
+                        self.assertEqual({n: tuple(j[k] for k in fields) for n, j in private.items()},
+                                         {n: limits[n] for n in names})
+                    self.assertEqual(claimed, axes)
 
     def test_r1_pro_limits_and_bindings(self):
         cfg = load_robot(self.share, robot='r1_pro', mode='split')
@@ -277,7 +312,7 @@ class RobotConfigTest(unittest.TestCase):
         self.assertCountEqual(split, limits.keys())
 
     def test_sources(self):
-        self.assertTrue({'piper', 'g1', 'stationlite', 'r1_pro'} <= discover_robots(self.share).keys())
+        self.assertTrue({'piper', 'g1', 'xarm7', 'xarm7_dual', 'r1_pro'} <= discover_robots(self.share).keys())
         def missing(name):
             raise LookupError(name)
         fake = self.root / 'share/test_package/preset.yaml'
@@ -319,7 +354,7 @@ class RobotConfigTest(unittest.TestCase):
             compile_with(xml, **{field: base.limits['joint1'][field]})
 
     def test_overlay_and_sensors(self):
-        base = load_robot(self.share, robot='stationlite')
+        base = load_robot(self.share, robot='xarm7_dual')
         root = ET.fromstring(base.urdf_xml)
         imu = ET.SubElement(root.find('ros2_control'), 'sensor', name='imu')
         ET.SubElement(imu, 'state_interface', name='angular_velocity.z')
@@ -329,7 +364,7 @@ class RobotConfigTest(unittest.TestCase):
                          controllers={'left_arm_controller': dict(observe_sensors=['imu'], dt_s=0.003)},
                          sensors={'imu': dict(unit='rad_per_s', kind='velocity', optional=True,
                                               interfaces=['angular_velocity.z', 'missing'])})
-        cfg = load_robot(self.share, robot='stationlite', overlay=site, urdf_xml=ET.tostring(root))
+        cfg = load_robot(self.share, robot='xarm7_dual', overlay=site, urdf_xml=ET.tostring(root))
         self.assertEqual(len(cfg.active), 2)
         left, right = [cfg.controllers[h]['ros__parameters'] for h in cfg.active]
         self.assertEqual((left['dt_s'], right['dt_s'], left['stream_default_ttl_ms']), (0.003, 0.004, 80))
@@ -364,7 +399,7 @@ class RobotConfigTest(unittest.TestCase):
                 self.assertEqual(control.findtext("joint/param[@name='disabled_policy']"), 'hold_position')
 
     def test_builtin_hardware_sources(self):
-        for name in ('piper', 'stationlite', 'r1_pro', 'g1'):
+        for name in ('piper', 'xarm7', 'xarm7_dual', 'r1_pro', 'g1'):
             with self.subTest(robot=name):
                 cfg = load_robot(self.share, robot=name)
                 uri = f'package://unistackbot_bus/config/robots/{name}/default.yaml'
@@ -444,7 +479,7 @@ class RobotConfigTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'duplicate robot'):
                 discover_robots()
         with patch.object(xacro, 'process_file', wraps=xacro.process_file) as expand:
-            cfg = load_robot(self.share, robot='stationlite', backend='gz', output_dir=self.root)
+            cfg = load_robot(self.share, robot='xarm7_dual', backend='gz', output_dir=self.root)
             expand.assert_called_once()
         params = cfg.write_parameters(self.root)
         self.assertEqual(ET.fromstring(cfg.urdf_xml).findtext('gazebo/plugin/parameters'), str(params))
@@ -454,7 +489,8 @@ class RobotConfigTest(unittest.TestCase):
             self.assertEqual(yaml.safe_load(private.read_text()), cfg.private_configs[host])
 
     def test_hardware_v2_models(self):
-        for name, expected in [('stationlite', {'left_can': 6, 'right_can': 6}),
+        for name, expected in [('xarm7', {'arm_can': 7}),
+                               ('xarm7_dual', {'left_can': 7, 'right_can': 7}),
                                ('piper', {'arm_can': 7}),
                                ('r1_pro', {'left_arm_can': 7, 'right_arm_can': 7, 'torso_can': 4, 'chassis_can': 6}),
                                ('g1', {'legs_can': 12, 'upper_can': 17})]:
@@ -482,10 +518,10 @@ class RobotConfigTest(unittest.TestCase):
                         drive = n.startswith('wheel_motor')
                         self.assertEqual(axis.find('command_interface').get('name'), 'velocity' if drive else 'position')
                         self.assertEqual(params['disabled_policy'], 'stop' if drive else 'hold_position')
-                        if name == 'stationlite':
+                        if name in ('xarm7', 'xarm7_dual'):
                             self.assertEqual(params['protocol'], 'dm4340' if j <= 3 else 'dm4310')
                             self.assertEqual((int(params['can_send_id']), int(params['can_recv_id'])), (j, 16+j))
-                            self.assertEqual(real.limits[n]['max_velocity'], 3.0)
+                            self.assertEqual(real.limits[n]['max_velocity'], 3.14)
                 self.assertEqual(len(all_axes), sum(expected.values()))
                 for backend in ('mock', 'mujoco', 'gz'):
                     cfg = load_robot(self.share, robot=name, backend=backend)

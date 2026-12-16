@@ -9,7 +9,8 @@
 | 配置 | 实例名 |
 |---|---|
 | Piper | piper_controller、piper_external_controller |
-| StationLite | left_arm_controller、right_arm_controller、dual_arm_controller |
+| xarm7 | xarm7_controller、xarm7_external_controller |
+| xarm7_dual | left_arm_controller、right_arm_controller、dual_arm_controller |
 | R1 Pro | left_arm_controller、right_arm_controller、torso_controller、chassis_controller、whole_body_controller |
 | Unitree G1 | left_leg_controller、right_leg_controller、waist_controller、left_arm_controller、right_arm_controller、whole_body_controller |
 | UDP 本机夹具 | arm_controller |
@@ -315,7 +316,7 @@ ros2 service call /piper_controller/dump_flight_recorder std_srvs/srv/Trigger '{
 
 `unistackbot.robot/1` 仍支持显式 controllers_file、模式下的 active / inactive / overrides 和布尔 runtime.supervisor。参见[旧版环回夹具](../../../test/fixtures/real_udp_loopback/robot.yaml)。
 
-内置机型 `piper`、`stationlite`、`r1_pro` 和 `g1` 均支持 `mock` 和 `mujoco` 双后端。
+内置机型 `piper`、`xarm7`、`xarm7_dual`、`r1_pro` 和 `g1` 均支持 `mock` 和 `mujoco` 双后端。
 
 G1 默认 `mode:=single` 使用 whole_body_controller，`mode:=split` 由左右腿、腰、左右臂分别认领 6、6、3、7、7 个位置接口。六个实例均支持 internal 的关节目标和 external 的位置 direct_refs，观测为位置及速度，急停策略为 hold_position。
 
@@ -335,7 +336,7 @@ ros2 launch unistackbot_bringup robot.launch.py robot:=r1_pro backend:=mock mode
 全身模式改发 `/whole_body_controller/command`，再加入左右臂各 7 个和躯干 4 个 channel 0 参考。
 外部看门狗为 0.25 s。广播急停时，21 个位置轴保持实测位，3 个驱动轴归零速度。
 
-[四款机型清单](https://github.com/UniStackBot/unistackbot_robots/tree/unistackbot_22.04/unistackbot_description/robots) · [解析器](../../../unistackbot_bringup/unistackbot_bringup/robot_config.py)
+[五款机型清单](https://github.com/UniStackBot/unistackbot_robots/tree/unistackbot_22.04/unistackbot_description/robots) · [解析器](../../../unistackbot_bringup/unistackbot_bringup/robot_config.py)
 
 ## 附录：旧控制链与产品兼容接口
 

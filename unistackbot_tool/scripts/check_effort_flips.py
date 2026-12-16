@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""mcap effort 翻转率检查 —— 伺服病理段检测 (stationlite mujoco README #7 教训工具化)。
+"""mcap effort 翻转率检查 —— 伺服病理段检测 (mujoco README #7 教训工具化)。
 
 背景: MuJoCo 位置伺服在最小惯量构型可进继电器式极限环——effort ±限 满幅高频换向
 (482Hz 采样下相邻符号翻转率 22.5%), 位置看似不动。此类段落的 effort 观测是仿真
