@@ -1,4 +1,5 @@
 #pragma once
+#include "rt_tune/rt_tune.hpp"
 #include "sp_latest/spsc_exchange_buffer.hpp"
 #include "sp_ring/sp_ring.hpp"
 #include <cstring>
@@ -20,6 +21,7 @@ struct RuntimeCapacityConfig
 	std::size_t max_plan_results_per_cycle = 8;
 	std::size_t max_events_per_cycle = 16;
 	std::size_t safety_resource_guard = unistackbot_algorithm::kDefaultSafetyResourceGuard;
+	unistackbot_common::rt_tune::ThreadSpec worker_thread{};
 };
 
 struct ObservationSlot

@@ -70,6 +70,7 @@ private:
 	std::vector<std::string> joints_;              // 命令资源 (参数键 command_resources)
 	std::vector<std::string> obs_res_, obs_kind_, obs_unit_;   // 观测绑定平行数组
 	std::vector<std::string> ee_frames_;
+	std::string worker_name_;
 	RuntimeCapacityConfig capacity_;
 	static constexpr std::uint64_t kOverrunStop = UINT64_MAX;
 	static constexpr std::uint64_t kOutputStaleStop = UINT64_MAX - 1;

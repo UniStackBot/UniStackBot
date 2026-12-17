@@ -51,6 +51,88 @@ class RobotConfigTest(unittest.TestCase):
         self.path.write_text(yaml.safe_dump(self.spec))
         return load_robot(self.share, config=str(self.path), **kwargs)
 
+    def threaded(self, table, backend='real', **kwargs):
+        path = self.root / 'site.yaml'
+        path.write_text(yaml.safe_dump({'runtime': {'threading': table, 'flight_recorder': {'enabled': True}}}))
+        return load_robot(self.share, robot='r1_pro', mode='split', backend=backend, overlay=str(path), **kwargs)
+
+    def test_threading_r1_pro(self):
+        cfg = self.threaded(dict(cm=dict(policy='fifo', priority=80, cpu=1),
+                                 worker_default=dict(cpus=[8, 9]),
+                                 by_controller=dict(
+                                     left_arm_controller=dict(policy='rr', priority=40, cpu=6),
+                                     right_arm_controller=dict(policy='fifo', priority=41, cpu=7),
+                                     chassis_controller=dict(execution_mode='inline_rt'))))
+        for host in cfg.active + cfg.inactive:
+            params = cfg.controllers[host]['ros__parameters']
+            dump = params['flight_recorder']['thread']
+            self.assertEqual(dump, dict(policy='other', priority=0, nice=10, excluded_cpus=[1, 2, 3, 4, 5]))
+            if host == 'chassis_controller':
+                self.assertEqual(params['execution_mode'], 'inline_rt')
+                self.assertNotIn('worker', params)
+                continue
+            self.assertEqual(params['execution_mode'], 'async_worker')
+            worker = params['worker']
+            self.assertEqual(worker['excluded_cpus'], [1, 2, 3, 4, 5])
+            if host in ('left_arm_controller', 'right_arm_controller'):
+                expected = ('rr', 40, 6) if host == 'left_arm_controller' else ('fifo', 41, 7)
+                self.assertEqual((worker['policy'], worker['priority'], worker['cpu']), expected)
+                self.assertNotIn('cpus', worker)
+            else:
+                self.assertEqual(worker['cpus'], [8, 9])
+        self.assertNotIn('threading', cfg.controllers['controller_manager']['ros__parameters'])
+
+    def test_threading_collision_gates(self):
+        def worker(**kwargs):
+            return dict(by_controller=dict(left_arm_controller=kwargs))
+
+        cases = [
+            (dict(typo={}), 'unknown'),
+            (dict(by_controller=dict(typo={})), 'unknown'),
+            (worker(typo=1), 'unknown'),
+            (worker(execution_mode='inline_rt', cpu=7), 'inline_rt'),
+            (worker(execution_mode='inline_rt', policy='other'), 'inline_rt'),
+            (dict(cm=dict(cpu=1), **worker(cpu=1)), 'CM'),
+            (worker(cpus=[4, 9]), 'torso_can'),
+            (dict(cm=dict(cpus=[1, 2])), 'left_arm_can'),
+            (dict(cm=dict(cpu=1), flight_recorder=dict(cpu=1)), 'CM'),
+            (dict(flight_recorder=dict(cpu=5)), 'chassis_can'),
+            (dict(by_controller=dict(left_arm_controller=dict(policy='fifo', priority=40, cpu=7),
+                                     chassis_controller=dict(policy='rr', priority=30, cpus=[7]))), 'RT CPU'),
+            (dict(cm=dict(policy='fifo', priority=60), **worker(policy='rr', priority=60)), 'CM priority'),
+            (worker(policy='fifo', priority=90), 'bus priority'),
+            (worker(policy='other', priority=1), 'priority'),
+            (worker(policy='fifo', priority=10, nice=1), 'nice'),
+            (worker(cpu=1, cpus=[7]), 'mutually exclusive'),
+            (worker(cpus=[1, 1]), 'unique'),
+            (worker(cpu=True), 'cpu'),
+            (worker(policy='rr', priority=0), 'priority'),
+            (worker(policy='bogus'), 'policy')]
+        for table, reason in cases:
+            with self.subTest(table=table), self.assertRaisesRegex(ValueError, reason):
+                self.threaded(table)
+
+    def test_threading_cli_and_bus_defaults(self):
+        cfg = self.threaded(dict(cm=dict(cpu=2), by_controller=dict(
+            left_arm_controller=dict(execution_mode='inline_rt'))), backend='mock', execution_mode='async_worker')
+        left = cfg.controllers['left_arm_controller']['ros__parameters']
+        self.assertEqual(left['execution_mode'], 'async_worker')
+        self.assertEqual(left['worker']['excluded_cpus'], [2])
+        path = self.root / 'site.yaml'
+        path.write_text(yaml.safe_dump(dict(runtime=dict(threading=dict(
+            worker_default=dict(cpu=2), by_controller=dict(piper_controller=dict(cpu=2)))))))
+        cfg = load_robot(self.share, robot='piper', backend='real', execution_mode='inline_rt', overlay=str(path))
+        self.assertNotIn('worker', cfg.controllers['piper_controller']['ros__parameters'])
+        def loopback(patch):
+            path.write_text(yaml.safe_dump(patch))
+            return load_robot(self.share, config=str(self.root / 'v2/robot.yaml'), backend='real',
+                              overlay=str(path)).controllers['arm_controller']['ros__parameters']
+        self.assertEqual(loopback({})['worker']['excluded_cpus'], [2])
+        with self.assertRaisesRegex(ValueError, 'bus priority'):
+            loopback(dict(runtime=dict(threading=dict(worker_default=dict(policy='rr', priority=85)))))
+        self.assertNotIn('worker', loopback(dict(hardware=dict(
+            buses=dict(loopback=dict(scheduling=dict(cpu_affinity=-1)))))))
+
     def test_builtin_modes(self):
         for name in ('piper', 'xarm7', 'xarm7_dual', 'r1_pro', 'g1'):
             for mode in (('single', 'split') if name in ('xarm7_dual', 'r1_pro', 'g1') else ('single',)):

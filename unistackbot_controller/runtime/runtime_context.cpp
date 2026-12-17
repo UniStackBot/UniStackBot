@@ -88,6 +88,11 @@ bool AlgorithmRuntime::configureCommon(const AlgorithmConfig & config, std::stri
 	});
 	ledger_.clear();
 	ledger_.reserve(capacity.safety_resource_guard);
+	worker_thread_ = std::move(capacity.worker_thread);
+	if (worker_thread_.name) {
+		worker_name_ = worker_thread_.name;
+		worker_thread_.name = worker_name_.c_str();
+	}
 	inline_mode_ = capacity.execution_mode == ExecutionMode::kInlineRt;
 	budget_ns_ = capacity.inline_rt_budget_ns;
 	previous_ns_ = stop_generation_ = 0;
@@ -303,6 +308,7 @@ static std::uint64_t nanos(Clock::time_point t)
 
 void AlgorithmRuntime::workerMain()
 {
+	unistackbot_common::rt_tune::apply(worker_thread_);
 	ObservationView observation{};
 	while (running_.load(std::memory_order_acquire)) {
 		const auto start = Clock::now();

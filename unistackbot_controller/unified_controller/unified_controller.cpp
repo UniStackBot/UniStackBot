@@ -45,6 +45,46 @@ void uuidFromMsg(const std::array<uint8_t, 16> & in, unistackbot_algorithm::Uuid
 	std::memcpy(out.bytes, in.data(), 16);
 }
 
+void readThreadSpec(const rclcpp_lifecycle::LifecycleNode::SharedPtr & node,
+	const std::string & prefix, unistackbot_common::rt_tune::ThreadSpec & spec)
+{
+	using unistackbot_common::rt_tune::SchedPolicy;
+	const auto integer = [&](const std::string & field, int fallback, int low, int high) {
+		const auto key = prefix + field;
+		const auto value = node->has_parameter(key) ? node->get_parameter(key).as_int() : fallback;
+		if (value < low || value > high) throw std::invalid_argument(key + " out of range");
+		return static_cast<int>(value);
+	};
+	const auto cpus = [&](const std::string & field) {
+		std::vector<int> result;
+		const auto key = prefix + field;
+		if (!node->has_parameter(key)) return result;
+		const auto param = node->get_parameter(key);
+		for (const auto cpu : param.as_integer_array()) {
+			if (cpu < 0 || cpu >= CPU_SETSIZE || std::find(result.begin(), result.end(), cpu) != result.end())
+				throw std::invalid_argument(key + " invalid or duplicate CPU");
+			result.push_back(static_cast<int>(cpu));
+		}
+		return result;
+	};
+	const auto key = prefix + "policy";
+	const auto policy = node->has_parameter(key) ? node->get_parameter(key).as_string() : "other";
+	if (policy == "other") spec.policy = SchedPolicy::kOther;
+	else if (policy == "fifo") spec.policy = SchedPolicy::kFifo;
+	else if (policy == "rr") spec.policy = SchedPolicy::kRr;
+	else throw std::invalid_argument(key + " must be other, fifo or rr");
+	const bool rt = policy != "other";
+	spec.priority = integer("priority", 0, rt ? 1 : 0, rt ? 99 : 0);
+	spec.nice_val = integer("nice", rt ? 0 : spec.nice_val, rt ? 0 : -20, rt ? 0 : 19);
+	spec.cpu = integer("cpu", -1, -1, CPU_SETSIZE - 1);
+	spec.cpus = cpus("cpus");
+	spec.excluded_cpus = cpus("excluded_cpus");
+	if (spec.cpu >= 0 && !spec.cpus.empty()) throw std::invalid_argument(prefix + "cpu conflicts with cpus");
+	for (const int cpu : spec.excluded_cpus)
+		if (cpu == spec.cpu || std::find(spec.cpus.begin(), spec.cpus.end(), cpu) != spec.cpus.end())
+			throw std::invalid_argument(prefix + "reserved CPU " + std::to_string(cpu));
+}
+
 }   // namespace
 
 controller_interface::CallbackReturn UnifiedController::on_init()
@@ -67,6 +107,9 @@ controller_interface::CallbackReturn UnifiedController::on_init()
 		return node->has_parameter(key) ? node->get_parameter(key).as_double() : def;
 	};
 	try {
+		readThreadSpec(node, "worker.", capacity_.worker_thread);
+		worker_name_ = ("w_" + std::string(node->get_name())).substr(0, 15);
+		capacity_.worker_thread.name = worker_name_.c_str();
 		std::string mode, policy;
 		get_str("execution_mode", mode, "async_worker");
 		get_str("inline_rt_overrun_policy", policy, "latch_hold");
@@ -251,6 +294,7 @@ bool UnifiedController::configureFlight()
 		if (!node->has_parameter("flight_recorder.enabled") ||
 			!node->get_parameter("flight_recorder.enabled").as_bool()) return true;
 		unistackbot_common::flight::FlightRecorderConfig cfg;
+		readThreadSpec(node, "flight_recorder.thread.", cfg.thread_spec);
 		cfg.host_name = node->get_name();
 		cfg.algorithm_name = algorithm_name_;
 		cfg.dt_s = dt_s_;

@@ -56,6 +56,119 @@ def validate_execution(params):
             raise ValueError(f'{key} must be an integer in [{low}, {high}]')
 
 
+_THREAD_KEYS = {'policy', 'priority', 'nice', 'cpu', 'cpus'}
+
+
+def _thread_spec(raw, label, default_nice=0):
+    spec = mapping(raw, label)
+    unknown = spec.keys() - _THREAD_KEYS
+    if unknown:
+        raise ValueError(f'{label}: unknown threading fields {unknown}')
+    policy = spec.get('policy', 'other')
+    if policy not in ('other', 'fifo', 'rr'):
+        raise ValueError(f'{label}.policy must be other, fifo or rr')
+    rt = policy != 'other'
+    priority = spec.get('priority', 0)
+    nice = spec.get('nice', 0 if rt else default_nice)
+    if type(priority) is not int or not (1 <= priority <= 99 if rt else priority == 0):
+        raise ValueError(f'{label}.priority invalid for {policy}')
+    if type(nice) is not int or not (nice == 0 if rt else -20 <= nice <= 19):
+        raise ValueError(f'{label}.nice invalid for {policy}')
+    if 'cpu' in spec and 'cpus' in spec:
+        raise ValueError(f'{label}.cpu and cpus are mutually exclusive')
+    cpu, cpus = spec.get('cpu', -1), spec.get('cpus', [])
+    if type(cpu) is not int or not -1 <= cpu < 1024:
+        raise ValueError(f'{label}.cpu outside Linux cpu_set_t range')
+    if (not isinstance(cpus, list) or any(type(c) is not int or not 0 <= c < 1024 for c in cpus)
+            or len(set(cpus)) != len(cpus)):
+        raise ValueError(f'{label}.cpus must contain unique CPU indices')
+    result = dict(policy=policy, priority=priority, nice=nice)
+    if cpus:
+        result['cpus'] = cpus
+    elif cpu >= 0:
+        result['cpu'] = cpu
+    return result
+
+
+def _cores(spec):
+    return {spec['cpu']} if 'cpu' in spec else set(spec.get('cpus', []))
+
+
+def _compile_threading(runtime, buses, controllers, active, hosts, cli_mode):
+    table = mapping(runtime.get('threading', {}), 'runtime.threading')
+    unknown = table.keys() - {'cm', 'worker_default', 'flight_recorder', 'by_controller'}
+    if unknown:
+        raise ValueError(f'unknown runtime.threading fields {unknown}')
+    overrides = mapping(table.get('by_controller', {}), 'threading.by_controller')
+    if overrides.keys() - set(hosts):
+        raise ValueError(f'unknown threading controller {overrides.keys() - set(hosts)}')
+    cm = _thread_spec(table.get('cm', {}), 'threading.cm')
+    default = mapping(table.get('worker_default', {}), 'threading.worker_default')
+    if cli_mode != 'inline_rt':
+        _thread_spec(default, 'threading.worker_default')
+    dump = _thread_spec(table.get('flight_recorder', {}), 'threading.flight_recorder', 10)
+    reserved = {c: 'CM' for c in _cores(cm)}
+    priorities = []
+    for name, (params, _) in buses.items():
+        cpu = params.get('cpu_affinity', 2)
+        if cpu >= 0:
+            if reserved.get(cpu) == 'CM':
+                raise ValueError(f'CM and bus {name} both reserve CPU {cpu}')
+            reserved[cpu] = f'bus {name}'
+        priorities.append(params.get('thread_priority', 85))
+
+    def isolate(spec, owner):
+        for cpu in _cores(spec):
+            if cpu in reserved:
+                raise ValueError(f'{owner}: CPU {cpu} reserved by {reserved[cpu]}')
+        if reserved:
+            spec['excluded_cpus'] = sorted(reserved)
+
+    isolate(dump, 'flight_recorder')
+    occupied = {}
+    for host in hosts:
+        params = controllers[host]['ros__parameters']
+        flight = params.get('flight_recorder', {})
+        if flight.get('enabled') and ('flight_recorder' in table or reserved):
+            flight['thread'] = deepcopy(dump)
+        patch = dict(mapping(overrides.get(host, {}), host))
+        mode = patch.pop('execution_mode', params.get('execution_mode', 'async_worker'))
+        if mode not in ('async_worker', 'inline_rt'):
+            raise ValueError(f'{host}: invalid threading execution_mode')
+        if host in overrides or cli_mode:
+            params['execution_mode'] = cli_mode or mode
+        if cli_mode == 'inline_rt':
+            if patch.keys() - _THREAD_KEYS:
+                raise ValueError(f'{host}: unknown worker fields')
+            continue
+        if (cli_mode or mode) == 'inline_rt':
+            if patch:
+                raise ValueError(f'{host}: inline_rt has no worker thread')
+            continue
+        # A controller-specific mask replaces either form of the inherited mask.
+        merged = dict(default)
+        if 'cpu' in patch or 'cpus' in patch:
+            merged.pop('cpu', None)
+            merged.pop('cpus', None)
+        worker = _thread_spec({**merged, **patch}, host)
+        isolate(worker, host)
+        if worker['policy'] != 'other':
+            priority = worker['priority']
+            if cm['policy'] != 'other' and priority >= cm['priority']:
+                raise ValueError(f'{host}: worker priority must be below CM priority')
+            if priorities and priority >= min(priorities):
+                raise ValueError(f'{host}: worker priority must be below bus priority {min(priorities)}')
+            cores = _cores(worker)
+            if host in active and len(cores) == 1:
+                cpu, = cores
+                if cpu in occupied:
+                    raise ValueError(f'{host} and {occupied[cpu]} share RT CPU {cpu}, '
+                                     'assign separate cores or use policy other')
+                occupied[cpu] = host
+        if default or patch or reserved:
+            params['worker'] = worker
+
+
 def load_hardware(sources, directory, name, profile):
     """Only a missing implicit default is optional. Never suppress a profile error."""
     optional = profile in (None, '')
@@ -123,7 +236,7 @@ def load_robot(share, *, robot='', config='', backend='', mode='', algorithm_mod
         runtime = merge(sources.profile(preset, directory, 'runtime'), runtime)
         allowed_runtime = {'default_backend', 'default_mode', 'update_rate_hz', 'state_publish_rate_hz',
                            'estop_topic', 'health_source_mode', 'stream_default_ttl_ms', 'flight_recorder',
-                           'supervisor', *EXECUTION_FIELDS}
+                           'supervisor', 'threading', *EXECUTION_FIELDS}
         if runtime.keys() - allowed_runtime:
             raise ValueError(f'unknown runtime fields: {runtime.keys() - allowed_runtime}')
         if type(runtime.get('update_rate_hz')) is not int or runtime['update_rate_hz'] <= 0:
@@ -261,6 +374,7 @@ def load_robot(share, *, robot='', config='', backend='', mode='', algorithm_mod
             raise ValueError('invalid stream_default_ttl_ms')
         if params['health_source_mode'] not in ('strict', 'derived_from_host_clock'):
             raise ValueError('invalid health_source_mode')
+    _compile_threading(runtime, buses if backend == 'real' else {}, controllers, active, hosts, execution_mode)
     # Only the selected active hosts share the current controller manager cycle.
     inline = [controllers[h]['ros__parameters'] for h in active
               if controllers[h]['ros__parameters'].get('execution_mode') == 'inline_rt']

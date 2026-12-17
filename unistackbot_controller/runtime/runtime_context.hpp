@@ -144,6 +144,8 @@ private:
 
 	// worker 线程与生命周期
 	std::thread worker_;
+	std::string worker_name_;
+	unistackbot_common::rt_tune::ThreadSpec worker_thread_;
 	std::atomic<bool> running_{false};
 	std::atomic<bool> activated_{false};
 	std::atomic<bool> worker_exited_{false};

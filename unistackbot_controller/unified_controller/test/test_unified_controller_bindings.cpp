@@ -350,7 +350,7 @@ void checkPolicyAndRate(double hz, Names policies, bool valid,
 	assert(host.on_deactivate(state) == CallbackReturn::SUCCESS);
 	host.release_interfaces();
 }
-void checkLegacyClaims()
+void checkLegacyClaims(std::vector<rclcpp::Parameter> extra = {})
 {
 	unistackbot_controller::UnifiedController host;
 	rclcpp::NodeOptions options;
@@ -361,6 +361,12 @@ void checkLegacyClaims()
 		rclcpp::Parameter("observation_bindings.resource", Names{"axis_a"}),
 		rclcpp::Parameter("observation_bindings.kind", Names{"position"}),
 		rclcpp::Parameter("observation_bindings.unit", Names{"rad"})});
+	if (!extra.empty()) {
+		for (const auto & parameter : extra)
+			options.append_parameter_override(parameter.get_name(), parameter.get_parameter_value());
+		assert(host.init("invalid_worker", "", options) == return_type::ERROR);
+		return;
+	}
 	assert(host.init("legacy_claim_probe", "", options) == return_type::OK);
 	assert((host.command_interface_configuration().names == Names{"axis_a/position","axis_b/position"}));
 	const auto states = host.state_interface_configuration().names;
@@ -371,6 +377,14 @@ int main(int argc, char ** argv)
 {
 	rclcpp::init(argc, argv);
 	checkLegacyClaims();
+	using P = rclcpp::Parameter;
+	using CPUs = std::vector<int64_t>;
+	checkLegacyClaims({P("worker.cpu", 3), P("worker.excluded_cpus", CPUs{3})});
+	checkLegacyClaims({P("worker.policy", "other"), P("worker.priority", 1)});
+	checkLegacyClaims({P("worker.policy", "fifo"), P("worker.priority", 100)});
+	checkLegacyClaims({P("worker.cpu", 2), P("worker.cpus", CPUs{3})});
+	checkLegacyClaims({P("worker.cpus", CPUs{1, 1})});
+	checkLegacyClaims({P("worker.cpus", CPUs{1, 2}), P("worker.excluded_cpus", CPUs{2})});
 	const Names mixed{"hold_position","zero_velocity","zero_effort","delegate_to_algorithm"};
 	checkPolicyAndRate(200, mixed, false, "excess");
 	checkPolicyAndRate(200, {"hold_position","zero_velocity","zero_effort","hold_position"}, true, "stall");

@@ -10,6 +10,8 @@ using namespace unistackbot_controller;
 using namespace std::chrono_literals;
 
 struct Probe {
+	int excluded = -1;
+	bool inspect = true;
 	std::atomic<bool> block{false}, entered{false}, overflow{false}, destroyed{false};
 };
 
@@ -38,6 +40,19 @@ public:
 		return {AdmissionKind::kAccepted, AdmissionReason::kNone, pending_ ? 1u : 0u, false};
 	}
 	StepResult step(const CycleInput & input, CycleOutput & out) override {
+		if (probe_.inspect) {
+			probe_.inspect = false;
+			cpu_set_t mask{};
+			sched_param sp{};
+			int policy;
+			assert(!pthread_getaffinity_np(pthread_self(), sizeof(mask), &mask));
+			assert(probe_.excluded < 0 || !CPU_ISSET(probe_.excluded, &mask));
+			assert(!pthread_getschedparam(pthread_self(), &policy, &sp));
+			assert(policy == SCHED_OTHER && !sp.sched_priority);
+			char name[16]{};
+			assert(!pthread_getname_np(pthread_self(), name, sizeof(name)));
+			assert(!std::strcmp(name, "w_test"));
+		}
 		const auto id = input.observation.snapshot_id;
 		assert(input.observation.fields.count == 181);
 		for (std::size_t i = 0; i < 181; ++i) assert(input.observation.fields[i].value == id);
@@ -93,6 +108,14 @@ int main()
 	cfg.observation_bindings = {bindings, 181};
 	cfg.dt_s = .0001;
 	RuntimeCapacityConfig cap;
+	cpu_set_t allowed{};
+	assert(!sched_getaffinity(0, sizeof(allowed), &allowed));
+	if (CPU_COUNT(&allowed) > 1) {
+		probe.excluded = 0;
+		while (!CPU_ISSET(probe.excluded, &allowed)) ++probe.excluded;
+		cap.worker_thread.excluded_cpus = {probe.excluded};
+	}
+	cap.worker_thread.name = "w_test";
 	cap.interface_ref_capacity = 180;
 	cap.max_plan_results_per_cycle = 2;
 	cap.max_events_per_cycle = 3;
