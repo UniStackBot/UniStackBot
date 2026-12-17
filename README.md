@@ -17,6 +17,22 @@
 | **通信协议** | `unistackbot.hardware/2` + `MasterBase` / `ProtocolCore` / `NodeSafety` | 新总线与设备协议按工厂插件式扩展，不修改 `RobotSystem` 与控制核心 |
 | **执行后端** | 同构硬件状态契约（`feedback_valid` / `feedback_stamp`） | Mock / MuJoCo / Gazebo / 真机同构切换，上层控制器与算法零感知 |
 
+**设计哲学与五层分工**
+
+| 层次 | 职责 |
+|---|---|
+| 控制器（算法） | 决定如何控制 |
+| 框架 | 保证控制能够正确执行 |
+| 通信 | 保证信息及时交换 |
+| 驱动器 | 实现局部物理控制 |
+| 机器人 | 按照物理规律运动 |
+
+**三条设计原则**
+
+1. 统一控制条件，不统一控制思想。
+2. 统一执行契约，不统一执行实现。
+3. 约束不合理的物理行为，但不限制合理的控制流派。
+
 ```mermaid
 flowchart TD
   Upper["VLA / RL / 传统控制"] -->|跨进程: RobotClient / ROS 2 Topic & Service| Host["UnifiedController (ROS 2 / ros2_control 生态接入)"]
