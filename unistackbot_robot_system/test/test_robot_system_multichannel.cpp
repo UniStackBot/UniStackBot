@@ -1,4 +1,14 @@
 #include <cassert>
+#include <cstring>
+#include <cstdlib>
+#include <fcntl.h>
+#include <linux/can.h>
+#include <net/if.h>
+#include <sys/socket.h>
+#include "unistackbot_protocol/dm_motor_core.hpp"
+#include "unistackbot_protocol/unitree_im_core.hpp"
+#include <thread>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -154,6 +164,71 @@ void checkBusState()
 	}
 }
 
+// Use the production factories and transports. CAN runs only in a private vcan namespace.
+void checkBusAnchor(bool serial)
+{
+	const int fd = serial ? posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK) :
+		socket(PF_CAN, SOCK_RAW, CAN_RAW);
+	assert(fd >= 0);
+	auto info = mixedRobot();
+	info.joints.resize(1);
+	auto & params = info.hardware_parameters;
+	params["bus"] = serial ? "serial" : "canfd";
+	params["thread_priority"] = "0";
+	params["baudrate"] = "6000000";
+	params["protocol"] = params["statemachine"] = serial ? "unitree_im" : "dm4310";
+	auto & joint = info.joints[0].parameters;
+	joint = {{"node_id","1"}, {"motion","true"}, {"max_velocity","3"}};
+	if (serial) {
+		assert(!grantpt(fd) && !unlockpt(fd) && ptsname(fd));
+		params["endpoint"] = ptsname(fd);
+		joint["ratio"] = "12.666666666666666";
+	} else {
+		sockaddr_can addr{};
+		addr.can_family = AF_CAN;
+		addr.can_ifindex = if_nametoindex("vcan0");
+		assert(addr.can_ifindex && !bind(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)));
+		joint["ratio"] = "1";
+		joint["can_send_id"] = "1";
+		joint["can_recv_id"] = "17";
+	}
+	RobotSystem robot;
+	assert(robot.on_init(info) == CallbackReturn::SUCCESS);
+	rclcpp_lifecycle::State state;
+	assert(robot.on_configure(state) == CallbackReturn::SUCCESS);
+	auto obs = robot.export_state_interfaces();
+	auto cmd = robot.export_command_interfaces();
+	auto read = [&] {
+		assert(robot.read(rclcpp::Time(0), rclcpp::Duration::from_seconds(.002)) == return_type::OK);
+	};
+	read();
+	assert(!obs[3].get_value() && !obs[4].get_value());
+	for (int attempt = 0; attempt < 100 && !obs[3].get_value(); ++attempt) {
+		if (serial) {
+			std::uint8_t packet[26] = {0xfc, 0xee, 1};
+			packet[11] = 64;
+			const auto crc = unistackbot_protocol::unitree_im::crc32(packet + 2, 20);
+			std::memcpy(packet + 22, &crc, 4);
+			assert(write(fd, packet, sizeof packet) == sizeof packet);
+		} else {
+			using namespace unistackbot_protocol::dm_motor;
+			can_frame frame{};
+			frame.can_id = 17;
+			frame.can_dlc = 8;
+			unistackbot_protocol::NodeFeedback feedback{};
+			feedback.position = .25;
+			assert(packFeedback(frame.data, 8, feedback, 1., DmMotorType::kDm4310) == 8);
+			assert(write(fd, &frame, sizeof frame) == sizeof frame);
+		}
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		read();
+	}
+	assert(obs[3].get_value() == 1 && obs[4].get_value() > 0 && obs[0].get_value() > .1);
+	assert(cmd.front().get_value() == obs[0].get_value());
+	close(fd);
+	std::cout << "PASS measured position anchor " << params["bus"] << "\n";
+}
+
 void checkSensors()
 {
 	auto info = mixedRobot(R"(
@@ -180,6 +255,9 @@ void checkSensors()
 	reject(bad);
 
 	info.hardware_parameters["export_bus_state"] = "true";
+	info.hardware_parameters["feedback_timeout_s"] = "0";
+	reject(info);
+	info.hardware_parameters["feedback_timeout_s"] = "0.04";
 	RobotSystem robot;
 	assert(robot.on_init(info) == CallbackReturn::SUCCESS);
 	const auto & specs = g_cap->config.sensors;
@@ -216,6 +294,15 @@ void checkSensors()
 	for (std::size_t i = 0; i < 4; ++i) assert(obs[36+i].get_value() == expected[i]);
 	assert(obs[42].get_value() == 6 && obs[43].get_value() == 1 && obs[44].get_value() == 4);
 	g_cap->sensor_feed[0].valid = true;
+	g_cap->sensor_pending = true;
+	read();
+	assert(obs[3].get_value() == 1);
+	const auto stamp = obs[4].get_value();
+	std::this_thread::sleep_for(std::chrono::milliseconds(65));
+	read();
+	assert(obs[3].get_value() == 0 && obs[4].get_value() == stamp && obs[0].get_value() == .40);
+	assert(obs[35].get_value() == static_cast<double>(unistackbot_statemachine::NeutralState::kUnknown));
+	assert(obs[40].get_value() == 0 && obs[43].get_value() == 0 && obs[41].get_value() == 4);
 	g_cap->sensor_pending = true;
 	read();
 	assert(obs[36].get_value() == 9 && obs[40].get_value() == 1 && obs[41].get_value() == 4);
@@ -297,5 +384,7 @@ int main()
 	checkChannels();
 	checkBusState();
 	checkSensors();
+	checkBusAnchor(true);
+	if (std::getenv("UNISTACKBOT_TEST_VCAN")) checkBusAnchor(false);
 	checkInventory();
 }

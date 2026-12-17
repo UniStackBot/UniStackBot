@@ -128,7 +128,13 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 		return CallbackReturn::ERROR;
 	}
 	const auto & cfg = topology.config;
+	double timeout = bus == "udp" ? 1.5 * std::max(0.5, cfg.board_feedback_timeout_s)
+		: std::max(0.2, 2.0 * cfg.stale_cycles / cfg.rate_hz);
+	if (!readNumber(params, "feedback_timeout_s", timeout) ||
+		!(timeout > 0 && timeout * 1e9 < 0x1p64)) return CallbackReturn::ERROR;
+	feedback_timeout_ns_ = std::max<std::uint64_t>(1, static_cast<std::uint64_t>(timeout * 1e9));
 	const auto n = cfg.nodes.size();
+	last_valid_ns_.assign(n, 0);
 	if (!n || topology.physical_names.size() != n || topology.disabled_policy.size() != n ||
 		topology.logical_to_physical.size() != raw.joints.size()) {
 		RCLCPP_ERROR(logger(), "robot_system: invalid topology dimensions");
@@ -279,6 +285,7 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 	cmd_tx_.assign(n, unistackbot_protocol::NodeCommand{});
 	snap_.assign(n, NodeSnapshot{});
 	sensors_ = std::move(raw.sensors);
+	sensor_last_valid_ns_.assign(sensors_.size(), 0);
 	sensor_snap_.assign(sensors_.size(), SensorSnapshot{});
 	sensor_values_.resize(sensors_.size());
 	sensor_valid_.assign(sensors_.size(), 0.0);
@@ -325,6 +332,8 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 hardware_interface::CallbackReturn RobotSystem::on_configure(const rclcpp_lifecycle::State &)
 {
 	bus_state_value_ = 0.0;
+	std::fill(last_valid_ns_.begin(), last_valid_ns_.end(), 0);
+	std::fill(sensor_last_valid_ns_.begin(), sensor_last_valid_ns_.end(), 0);
 	for (auto & row : sensor_values_) std::fill(row.begin(), row.end(), 0.0);
 	std::fill(sensor_valid_.begin(), sensor_valid_.end(), 0.0);
 	std::fill(sensor_stamp_.begin(), sensor_stamp_.end(), 0.0);
@@ -438,6 +447,8 @@ std::vector<hardware_interface::CommandInterface> RobotSystem::export_command_in
 hardware_interface::return_type RobotSystem::read(const rclcpp::Time &, const rclcpp::Duration &)
 {
 	// The master may change state even when no new joint snapshot arrives.
+	const auto now = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+		std::chrono::steady_clock::now().time_since_epoch()).count());
 	if (export_bus_state_ && master_) bus_state_value_ = static_cast<double>(master_->state());
 	// Sensor updates can arrive between joint snapshots.
 	if (master_ && !sensors_.empty() && master_->take_sensors(sensor_snap_)) {
@@ -450,38 +461,52 @@ hardware_interface::return_type RobotSystem::read(const rclcpp::Time &, const rc
 			const auto & sample = sensor_snap_[k];
 			std::copy(sample.values.begin(), sample.values.end(), sensor_values_[k].begin());
 			sensor_stamp_[k] = static_cast<double>(sample.stamp_ns) * 1e-9;
+			sensor_last_valid_ns_[k] = now;
 			sensor_valid_[k] = 1.0;
 		}
 	}
-	if (!master_ || !master_->take_state(snap_))
-	{
-		return hardware_interface::return_type::OK;   // 无新快照, 状态保持
-	}
-	for (std::size_t i = 0; i < joint_names_.size() && i < snap_.size(); ++i)
-	{
-		// 反馈新鲜度 (A批 R2): valid=false (从未见过合格反馈/失鲜撤销) 时不采——
-		// 历史数值保留供诊断, 不冒充当前观测
-		if (!snap_[i].valid)
+	if (master_ && master_->take_state(snap_)) {
+		for (std::size_t i = 0; i < joint_names_.size() && i < snap_.size(); ++i)
 		{
-			valid_[i] = 0.0;   // D2 反馈健康接缝: 失鲜/未发布 → 伴生接口显式 0 (旧值不冒充)
-			continue;
-		}
-		valid_[i] = 1.0;
-		stamp_[i] = static_cast<double>(snap_[i].stamp_ns) * 1e-9;   // 源时间 (单调秒; D2 主任务)
-		state_pos_[i] = snap_[i].fb.position;
-		state_vel_[i] = snap_[i].fb.speed;
-		state_eff_[i] = snap_[i].fb.tau;
-		anchor_ok_[i] = true;
-		// A批 R1: 首份有效快照播种命令锚点 = 实测位——控制器接管前, write() 发的
-		// 是"保持当前位"而非默认零目标 (非零初始姿态/腰高不回零; 重 configure 后重播)
-		if (!seeded_[i])
-		{
-			if (has_cmd_pos_[i]) cmd_pos_[i] = state_pos_[i];
-			cmd_vel_[i] = 0.0;
-			cmd_eff_[i] = 0.0;
-			seeded_[i] = true;
+			// 反馈新鲜度 (A批 R2): valid=false (从未见过合格反馈/失鲜撤销) 时不采——
+			// 历史数值保留供诊断, 不冒充当前观测
+			if (!snap_[i].valid)
+			{
+				valid_[i] = 0.0;   // D2 反馈健康接缝: 失鲜/未发布 → 伴生接口显式 0 (旧值不冒充)
+				continue;
+			}
+			last_valid_ns_[i] = now;
+			valid_[i] = 1.0;
+			stamp_[i] = static_cast<double>(snap_[i].stamp_ns) * 1e-9;   // 源时间 (单调秒; D2 主任务)
+			state_pos_[i] = snap_[i].fb.position;
+			state_vel_[i] = snap_[i].fb.speed;
+			state_eff_[i] = snap_[i].fb.tau;
+			anchor_ok_[i] = true;
+			// A批 R1: 首份有效快照播种命令锚点 = 实测位——控制器接管前, write() 发的
+			// 是"保持当前位"而非默认零目标 (非零初始姿态/腰高不回零; 重 configure 后重播)
+			if (!seeded_[i])
+			{
+				if (has_cmd_pos_[i]) cmd_pos_[i] = state_pos_[i];
+				cmd_vel_[i] = 0.0;
+				cmd_eff_[i] = 0.0;
+				seeded_[i] = true;
+			}
 		}
 	}
+	// Independent of the pump's source clock, including cycles without a publication.
+	bool any_fresh = false, timed_out = false;
+	for (std::size_t i = 0; i < valid_.size(); ++i) {
+		if (last_valid_ns_[i] && now - last_valid_ns_[i] >= feedback_timeout_ns_) {
+			valid_[i] = 0;
+			timed_out = true;
+		}
+		any_fresh |= valid_[i] > 0.5;
+	}
+	for (std::size_t k = 0; k < sensor_valid_.size(); ++k)
+		if (sensor_last_valid_ns_[k] && now - sensor_last_valid_ns_[k] >= feedback_timeout_ns_)
+			sensor_valid_[k] = 0;
+	if (export_bus_state_ && timed_out && !any_fresh)
+		bus_state_value_ = static_cast<double>(unistackbot_statemachine::NeutralState::kUnknown);
 	return hardware_interface::return_type::OK;
 }
 

@@ -76,6 +76,8 @@ private:
 	std::vector<double> state_vel_;
 	std::vector<double> state_eff_;
 	std::vector<double> valid_;
+	std::vector<std::uint64_t> last_valid_ns_, sensor_last_valid_ns_;
+	std::uint64_t feedback_timeout_ns_ = 0;
 	std::vector<double> stamp_;   // 源时间 (单调秒, double 载体)   // D2: 反馈有效伴生量 (1/0; 失鲜撤销旧值冒充)
 	std::vector<std::string> joint_names_;
 	std::vector<std::string> logical_names_;
