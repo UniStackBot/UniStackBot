@@ -1082,16 +1082,22 @@ controller_interface::return_type UnifiedController::update(const rclcpp::Time &
 		if (observed) runtime_->rtPublishObservation();
 		available = runtime_->rtTakeOutput(out, &frame_generation, &timing);
 		const auto now = monotonicNs();
+		// A short plugin TTL must not shrink the automatic scheduling margin.
+		// Validate this frame before changing the last accepted watchdog window.
+		auto frame_ttl_ns = default_ttl_ns_;
 		if (available && out.valid_for_ns) {
+			if (async_output_timeout_ms_ == 0)
+				frame_ttl_ns = std::max(default_ttl_ns_, out.valid_for_ns);
+			else if (async_output_timeout_ms_ < 0)
+				frame_ttl_ns = out.valid_for_ns;  // watchdog off, retain per-frame expiry
 			const auto generated = static_cast<std::uint64_t>(out.generated_ns);
-			if (out.generated_ns < 0 || (now > generated && now - generated >= out.valid_for_ns))
+			if (out.generated_ns < 0 || (now > generated && now - generated >= frame_ttl_ns))
 				available = false;
 		}
 		if (!stopGeneration()) {
 			if (available && !frame_generation) {
 				last_output_ns_.store(now);
-				effective_ttl_ns_ = !async_output_timeout_ms_ && out.valid_for_ns ?
-					out.valid_for_ns : default_ttl_ns_;
+				effective_ttl_ns_ = frame_ttl_ns;
 			} else {
 				const auto last = last_output_ns_.load();
 				if (async_output_timeout_ms_ >= 0 && now >= last && now - last >= effective_ttl_ns_) {

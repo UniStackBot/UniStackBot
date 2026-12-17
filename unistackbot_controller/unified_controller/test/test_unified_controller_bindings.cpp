@@ -7,7 +7,7 @@
 #include <cstdlib>
 
 namespace host_test {
-extern std::atomic<bool> stall_step, stall_resume, in_resume;
+extern std::atomic<bool> stall_step, in_step, stall_resume, in_resume;
 extern std::atomic<unsigned> streamed;
 }
 using controller_interface::CallbackReturn;
@@ -116,7 +116,8 @@ void exercise(const std::string & mode, bool provide_health = false)
 void checkPolicyAndRate(double hz, Names policies, bool valid,
 	const std::string & profile = "probe", const std::string & policy = "latch_hold")
 {
-	const bool record = (profile == "watchdog" && policy == "latch_hold") || profile == "stall";
+	const bool timeout_test = profile == "auto_ttl" || profile == "short_ttl" || profile == "no_timeout";
+	const bool record = timeout_test || (profile == "watchdog" && policy == "latch_hold") || profile == "stall";
 	char folder[] = "/tmp/inline-hold-XXXXXX";
 	if (record) assert(mkdtemp(folder));
 	unistackbot_controller::UnifiedController host;
@@ -124,7 +125,7 @@ void checkPolicyAndRate(double hz, Names policies, bool valid,
 	options.automatically_declare_parameters_from_overrides(true);
 	options.parameter_overrides({
 		rclcpp::Parameter("algorithm", "host_probe"), rclcpp::Parameter("private_config_path", profile),
-		rclcpp::Parameter("execution_mode", (profile == "probe" || profile == "stall") ? "async_worker" : "inline_rt"),
+		rclcpp::Parameter("execution_mode", (profile == "probe" || profile == "stall" || timeout_test) ? "async_worker" : "inline_rt"),
 		rclcpp::Parameter("flight_recorder.enabled", record),
 		rclcpp::Parameter("flight_recorder.output_dir", std::string(folder)),
 		rclcpp::Parameter("flight_recorder.capacity", 128),
@@ -138,6 +139,8 @@ void checkPolicyAndRate(double hz, Names policies, bool valid,
 		rclcpp::Parameter("observation_bindings.kind", Names{"position","position"}),
 		rclcpp::Parameter("observation_bindings.unit", Names{"rad","rad"}),
 		rclcpp::Parameter("estop_policies", policies), rclcpp::Parameter("state_publish_rate_hz", hz)});
+	if (profile == "short_ttl") options.append_parameter_override("async_output_timeout_ms", 4);
+	if (profile == "no_timeout") options.append_parameter_override("async_output_timeout_ms", -1);
 	if (profile == "stall") options.append_parameter_override("async_output_timeout_ms", 60);
 	if (profile == "disabled") options.append_parameter_override("inline_rt_budget_us", 0);
 	if (profile == "excess") options.append_parameter_override("inline_rt_budget_us", 2001);
@@ -244,7 +247,7 @@ void checkPolicyAndRate(double hz, Names policies, bool valid,
 	}
 	auto until = std::chrono::steady_clock::now() + 2s;
 	while (refs[0] != 7) { assert(std::chrono::steady_clock::now() < until); update(); }
-	if (profile == "stall") {
+	if (profile == "stall" || timeout_test) {
 		using namespace host_test;
 		using State = unistackbot_interface::msg::ControlState;
 		using Command = unistackbot_interface::msg::Command;
@@ -252,6 +255,26 @@ void checkPolicyAndRate(double hz, Names policies, bool valid,
 		auto sub = node->create_subscription<State>("/policy_probe/state", 1,
 			[&](State::SharedPtr msg) { latest = msg; });
 		stall_step = true;
+		if (timeout_test) {
+			while (!in_step.load()) {
+				assert(std::chrono::steady_clock::now() < until);
+				std::this_thread::yield();
+			}
+			update();  // drain any output published before the barrier
+			std::this_thread::sleep_for(profile == "no_timeout" ? 65ms : 5ms);
+			update();
+			if (profile == "short_ttl") {
+				assert(refs[0] == arm && refs[1] == 0 && refs[2] == 0);
+			} else {
+				assert(refs[0] == 7 && refs[1] == 8 && refs[2] == 9);
+			}
+			if (profile == "no_timeout") {
+				stall_step = false;
+				assert(host.on_deactivate(state) == CallbackReturn::SUCCESS);
+				host.release_interfaces();
+				return;
+			}
+		}
 		while (!latest || latest->protection_reason != "async_output_timeout") {
 			assert(std::chrono::steady_clock::now() < until);
 			update();
@@ -274,6 +297,11 @@ void checkPolicyAndRate(double hz, Names policies, bool valid,
 		assert(call(recover, std::make_shared<Recover::Request>())->accepted);
 		while (refs[0] != 7) { assert(std::chrono::steady_clock::now() < until); update(); }
 		assert(refs[1] == 8 && refs[2] == 9);
+		if (timeout_test) {
+			assert(host.on_deactivate(state) == CallbackReturn::SUCCESS);
+			host.release_interfaces();
+			return;
+		}
 		sub.reset();
 		executor.remove_node(host.get_node()->get_node_base_interface());
 		rclcpp::executors::MultiThreadedExecutor pool(rclcpp::ExecutorOptions(), 4);
@@ -388,6 +416,9 @@ int main(int argc, char ** argv)
 	const Names mixed{"hold_position","zero_velocity","zero_effort","delegate_to_algorithm"};
 	checkPolicyAndRate(200, mixed, false, "excess");
 	checkPolicyAndRate(200, {"hold_position","zero_velocity","zero_effort","hold_position"}, true, "stall");
+	for (const auto * profile : {"auto_ttl", "short_ttl", "no_timeout"})
+		checkPolicyAndRate(200, {"hold_position","zero_velocity","zero_effort","hold_position"}, true, profile);
+	std::puts("PASS 4ms plugin TTL, 5ms late frames, automatic hold/recover, explicit 4ms and disabled watchdog");
 	checkPolicyAndRate(200, mixed, true, "disabled");
 	checkPolicyAndRate(200, mixed, true, "unsafe");
 	checkPolicyAndRate(200, mixed, true, "watchdog");

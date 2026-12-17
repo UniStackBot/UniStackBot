@@ -9,16 +9,20 @@ namespace host_test
 {
 using namespace unistackbot_algorithm;
 // Test barriers belong only to the asynchronous probe.
-std::atomic<bool> stall_step{false}, stall_resume{false}, in_resume{false};
+std::atomic<bool> stall_step{false}, in_step{false}, stall_resume{false}, in_resume{false};
 std::atomic<unsigned> streamed{0};
 class Probe final : public ControlAlgorithm
 {
+	bool automatic_ = false, short_ttl_ = false;
 	bool no_budget_ = false, mixed_ = false, stopping_ = false, watchdog_ = false;
 public:
 	ConfigureResult configure(const AlgorithmConfig & config) override {
 		ConfigureResult result{};
 		mixed_ = config.command_resources.count == 4;
 		no_budget_ = std::strcmp(config.private_config_path, "disabled") == 0;
+		automatic_ = std::strcmp(config.private_config_path, "auto_ttl") == 0;
+		short_ttl_ = automatic_ || std::strcmp(config.private_config_path, "short_ttl") == 0 ||
+			std::strcmp(config.private_config_path, "no_timeout") == 0;
 		watchdog_ = std::strcmp(config.private_config_path, "watchdog") == 0;
 		result.capabilities.rt_safe = std::strcmp(config.private_config_path, "unsafe") != 0;
 		const auto masks = config.command_channel_masks;
@@ -51,7 +55,17 @@ public:
 		return {AdmissionKind::kAccepted, AdmissionReason::kNone, 0, false};
 	}
 	StepResult step(const CycleInput & in, CycleOutput & out) override {
-		while (stall_step.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		if (stall_step.load()) {
+			in_step.store(true);
+			while (stall_step.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			in_step.store(false);
+		}
+		if (short_ttl_) {
+			out.valid_for_ns = 4000000;
+			// Simulate a worker descheduled just after generating a reference.
+			out.generated_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+				std::chrono::steady_clock::now().time_since_epoch()).count() - (automatic_ ? 5000000 : 0);
+		}
 		if (in.observation.anchor_valid) {
 			if (!in.observation.freshest_sample_id) return StepResult::kFault;
 			if (!mixed_ && in.observation.fields[0].stamp_ns == 1500000000 &&
