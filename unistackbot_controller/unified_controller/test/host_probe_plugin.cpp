@@ -52,6 +52,13 @@ public:
 	}
 	StepResult step(const CycleInput & in, CycleOutput & out) override {
 		while (stall_step.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		if (in.observation.anchor_valid) {
+			if (!in.observation.freshest_sample_id) return StepResult::kFault;
+			if (!mixed_ && in.observation.fields[0].stamp_ns == 1500000000 &&
+				(in.observation.freshest_sample_id != 1750000000 ||
+				in.observation.max_source_skew_ns != 250000000)) return StepResult::kFault;
+		}
+		out.reference_sequence = in.observation.snapshot_id;
 		if (no_budget_ && in.step_deadline_ns) return StepResult::kFault;
 		if (!(in.actual_dt_s > 0) || (watchdog_ && !in.step_deadline_ns)) return StepResult::kFault;
 		if (watchdog_ && in.observation.fields[0].value == .5) {

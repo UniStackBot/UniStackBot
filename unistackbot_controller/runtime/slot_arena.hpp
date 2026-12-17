@@ -28,8 +28,14 @@ struct ObservationSlot
 	std::vector<unistackbot_algorithm::ObservationField> fields;
 };
 
+struct OutputTiming
+{
+	std::uint64_t used_snapshot_id{}, obs_stamp_ns{}, step_start_ns{}, step_end_ns{};
+};
+
 struct OutputSlot
 {
+	OutputTiming timing{};
 	std::uint64_t stop_generation{};
 	unistackbot_algorithm::CycleOutput meta{};
 	std::vector<unistackbot_algorithm::InterfaceReference> refs;

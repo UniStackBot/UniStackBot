@@ -313,7 +313,16 @@ controller_interface::CallbackReturn UnifiedController::configureRuntime()
 	auto names = std::make_unique<unistackbot_algorithm::ResourceName[]>(joints_.size());
 	std::vector<unistackbot_algorithm::EndEffectorBinding> frames(ee_frames_.size());
 	std::vector<unistackbot_algorithm::ObservationBinding> bindings(obs_res_.size());
-	telemetry_ = std::make_unique<TelemetryField[]>(obs_res_.size());
+	auto init_telemetry = [&](TelemetrySnapshot & frame) {
+		frame.values.assign(obs_res_.size(), 0.);
+		frame.valid.assign(obs_res_.size(), 0);
+		frame.stamps_ns.assign(obs_res_.size(), 0);
+		frame.reference_sequence = 0;
+	};
+	telemetry_ch_.init(init_telemetry);
+	init_telemetry(last_telemetry_);
+	last_ref_seq_ = cm_write_ns_ = 0;
+	last_timing_ = {};
 	cfg.command_resources = {names.get(), joints_.size()};
 	std::vector<std::uint8_t> masks(joints_.size());
 	for (std::size_t i = 0; i < routes_.size(); ++i)
@@ -472,9 +481,7 @@ void UnifiedController::setupIo()
 				res->reason = "runtime not activated";
 				return;
 			}
-			for (std::size_t i = 0; i < obs_res_.size(); ++i) {
-				if (!telemetry_[i].valid.load()) { res->reason = "invalid feedback"; return; }
-			}
+			if (!last_anchor_valid_.load()) { res->reason = "invalid feedback"; return; }
 			lock.unlock();
 			// kResume 重试: kStopping→kStopped 过渡窗内 kReset 会被原库拒
 			// (实测 recover 撞过渡 → A5/A6 连锁), 有界重试覆盖该窗
@@ -741,6 +748,8 @@ bool UnifiedController::buildObservationView(ObservationView & view)
 	view.fields = {fields.data(), fields.size()};
 	view.snapshot_id = ++observation_snapshot_counter_;
 	view.anchor_valid = true;
+	auto & telemetry = telemetry_ch_.writeSlot();
+	std::uint64_t min_stamp = UINT64_MAX, max_stamp = 0;
 	const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
 		std::chrono::steady_clock::now().time_since_epoch()).count();
 	for (std::size_t i = 0; i < fields.size(); ++i) {
@@ -762,10 +771,16 @@ bool UnifiedController::buildObservationView(ObservationView & view)
 		}
 		f.sample_id = f.stamp_ns;
 		view.anchor_valid &= f.valid;
-		telemetry_[i].value.store(f.value, std::memory_order_relaxed);
-		telemetry_[i].valid.store(f.valid, std::memory_order_relaxed);
-		telemetry_[i].stamp.store(f.stamp_ns, std::memory_order_relaxed);
+		if (f.valid && f.stamp_ns) {
+			min_stamp = std::min(min_stamp, f.stamp_ns);
+			max_stamp = std::max(max_stamp, f.stamp_ns);
+		}
+		telemetry.values[i] = f.value;
+		telemetry.valid[i] = f.valid;
+		telemetry.stamps_ns[i] = f.stamp_ns;
 	}
+	view.freshest_sample_id = max_stamp;
+	view.max_source_skew_ns = max_stamp ? static_cast<std::int64_t>(max_stamp - min_stamp) : 0;
 	return true;
 }
 
@@ -886,6 +901,12 @@ controller_interface::CallbackReturn UnifiedController::on_activate(const rclcpp
 			runtime_->setHostStopTransaction(generation);
 		}
 	}
+	// A fresh activation holds its own anchor until its first accepted output.
+	last_ref_seq_ = cm_write_ns_ = 0;
+	last_timing_ = {};
+	telemetry_ch_.writeSlot().reference_sequence = 0;
+	telemetry_ch_.publishSlot();
+	last_anchor_valid_.store(anchor.anchor_valid);
 	anchored_ = true;
 	RCLCPP_INFO(get_node()->get_logger(), "unified_controller: 激活 (非零锚定, 首参考=保持实测位)");
 	return controller_interface::CallbackReturn::SUCCESS;
@@ -895,6 +916,7 @@ controller_interface::CallbackReturn UnifiedController::on_deactivate(
 	const rclcpp_lifecycle::State &)
 {
 	std::lock_guard<std::mutex> lock(lifecycle_io_);
+	last_anchor_valid_.store(false);
 	if (runtime_ != nullptr && runtime_->activated())
 	{
 		unistackbot_algorithm::DeactivateRequest req{};
@@ -960,6 +982,12 @@ void UnifiedController::recordFlight(std::uint64_t start, std::uint64_t generati
 	previous_protection_ = protection;
 	FrameHeader frame{};
 	frame.stamp_ns = start;
+	frame.used_snapshot_id = last_timing_.used_snapshot_id;
+	frame.ref_seq = last_ref_seq_;
+	frame.obs_stamp_ns = last_timing_.obs_stamp_ns;
+	frame.step_start_ns = last_timing_.step_start_ns;
+	frame.step_end_ns = last_timing_.step_end_ns;
+	frame.cm_write_ns = cm_write_ns_;
 	frame.period_ns = previous_start_ ? start - previous_start_ : 0;
 	previous_start_ = start;
 	frame.controller_state = static_cast<std::uint8_t>(runtime_->lastState());
@@ -980,13 +1008,16 @@ controller_interface::return_type UnifiedController::update(const rclcpp::Time &
 	const auto start = flight_ ? monotonicNs() : 0;
 	auto & view = runtime_->observationSlot().meta;
 	const bool observed = buildObservationView(view);
+	last_anchor_valid_.store(observed && view.anchor_valid);
+	OutputTiming timing{};
+	bool adopted = false;
 	unistackbot_algorithm::CycleOutput out{};
 	std::uint64_t frame_generation = 0;
 	bool available = false;
 	if (capacity_.execution_mode == ExecutionMode::kInlineRt) {
 		inline_exec_ns_ = 0;
 		const auto cpu_start = threadCpuNs();
-		available = observed && runtime_->rtStepInline(view, out, &frame_generation, &inline_exec_ns_);
+		available = observed && runtime_->rtStepInline(view, out, &frame_generation, &inline_exec_ns_, &timing);
 		const auto cpu_end = threadCpuNs();
 		if (capacity_.inline_rt_budget_ns && inline_exec_ns_ > capacity_.inline_rt_budget_ns) {
 			last_overrun_wall_ns_.store(inline_exec_ns_, std::memory_order_relaxed);
@@ -1005,7 +1036,7 @@ controller_interface::return_type UnifiedController::update(const rclcpp::Time &
 		}
 	} else {
 		if (observed) runtime_->rtPublishObservation();
-		available = runtime_->rtTakeOutput(out, &frame_generation);
+		available = runtime_->rtTakeOutput(out, &frame_generation, &timing);
 		const auto now = monotonicNs();
 		if (available && out.valid_for_ns) {
 			const auto generated = static_cast<std::uint64_t>(out.generated_ns);
@@ -1052,8 +1083,10 @@ controller_interface::return_type UnifiedController::update(const rclcpp::Time &
 		} else if (!runtime_->protectionLatched() || out.output_class != unistackbot_algorithm::OutputClass::kNormal) {
 			for (std::size_t i = 0; i < out.refs.count; ++i) {
 				const auto & ref = out.refs[i];
-				if (!generation || policies_[ref.resource_index] == EstopPolicy::Delegate)
+				if (!generation || policies_[ref.resource_index] == EstopPolicy::Delegate) {
 					last_refs_[routes_[ref.resource_index][ref.channel]] = ref.value;
+					adopted = true;
+				}
 			}
 			if (generation && out.state == unistackbot_algorithm::AlgorithmState::kHolding && stop_phase_state_.load() == 1)
 				stop_phase_state_.store(2);
@@ -1067,6 +1100,14 @@ controller_interface::return_type UnifiedController::update(const rclcpp::Time &
 			command_interfaces_[loan_indices_[i]].set_value(last_refs_[i]);
 		}
 	}
+	// A held reference keeps all timestamps of its original adoption.
+	if (adopted && refs_valid_) {
+		cm_write_ns_ = monotonicNs();
+		last_timing_ = timing;
+		last_ref_seq_ = out.reference_sequence;
+	}
+	telemetry_ch_.writeSlot().reference_sequence = last_ref_seq_;
+	telemetry_ch_.publishSlot();
 	if (flight_) recordFlight(start, emergency);
 	return controller_interface::return_type::OK;
 }
@@ -1093,7 +1134,8 @@ void UnifiedController::publishState()
 	s.configured_ok = runtime_ != nullptr && runtime_->configured();
 	s.anchored = anchored_;
 	s.mode_epoch = runtime_ != nullptr ? runtime_->lastEpoch() : 0;
-	s.reference_sequence = 0;   // 随参考帧更新 (本批简化: 账本/状态发布不含参考序细节)
+	if (const auto * snapshot = telemetry_ch_.takeSlot()) last_telemetry_ = *snapshot;
+	s.reference_sequence = last_telemetry_.reference_sequence;
 	s.observation_names = obs_names_;
 	s.observation_values.resize(obs_names_.size());
 	// 观测快照 (最近一拍 RT 侧值经缓存; 本批以当前接口值填充)
@@ -1103,9 +1145,9 @@ void UnifiedController::publishState()
 	s.joint_velocities.clear();
 	s.joint_efforts.clear();
 	for (std::size_t i = 0; i < obs_res_.size(); ++i) {
-		s.observation_valid[i] = telemetry_[i].valid.load();
-		s.observation_stamps_ns[i] = telemetry_[i].stamp.load();
-		const auto value = telemetry_[i].value.load();
+		s.observation_valid[i] = last_telemetry_.valid[i];
+		s.observation_stamps_ns[i] = last_telemetry_.stamps_ns[i];
+		const auto value = last_telemetry_.values[i];
 		s.observation_values[i] = value;
 		if (obs_interfaces_[i] == "position") s.joint_positions.push_back(value);
 		if (obs_interfaces_[i] == "velocity") s.joint_velocities.push_back(value);

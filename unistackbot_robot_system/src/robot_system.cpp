@@ -389,6 +389,15 @@ hardware_interface::CallbackReturn RobotSystem::on_deactivate(const rclcpp_lifec
 	// ros2_control deactivate 本义即"停止控制", 这是正确的安全默认。
 	if (master_)
 	{
+		const auto t = master_->timing_stats();
+		RCLCPP_INFO(logger(), "bus_timing bus=%s tx_cycles=%llu period_p99_us=%.3f jitter_max_us=%.3f "
+			"cmd_wait_count=%llu cmd_wait_mean_us=%.3f cmd_wait_p99_us=%.3f cmd_wait_max_us=%.3f "
+			"repeated_cmd_cycles=%llu skipped_cycles=%llu period_target_ns=%llu",
+			bus_name_.c_str(), static_cast<unsigned long long>(t.tx_cycles),
+			t.period_p99_ns / 1e3, t.jitter_max_ns / 1e3, static_cast<unsigned long long>(t.cmd_wait_count),
+			t.cmd_wait_mean_ns / 1e3, t.cmd_wait_p99_ns / 1e3, t.cmd_wait_max_ns / 1e3,
+			static_cast<unsigned long long>(t.repeated_cmd_cycles),
+			static_cast<unsigned long long>(t.skipped_cycles), static_cast<unsigned long long>(t.period_target_ns));
 		for (const auto id : node_ids_)
 		{
 			master_->disable(id);
@@ -505,7 +514,8 @@ hardware_interface::return_type RobotSystem::read(const rclcpp::Time &, const rc
 	for (std::size_t k = 0; k < sensor_valid_.size(); ++k)
 		if (sensor_last_valid_ns_[k] && now - sensor_last_valid_ns_[k] >= feedback_timeout_ns_)
 			sensor_valid_[k] = 0;
-	if (export_bus_state_ && timed_out && !any_fresh)
+	if (export_bus_state_ && timed_out && !any_fresh &&
+		bus_state_value_ != static_cast<double>(unistackbot_statemachine::NeutralState::kFault))
 		bus_state_value_ = static_cast<double>(unistackbot_statemachine::NeutralState::kUnknown);
 	return hardware_interface::return_type::OK;
 }

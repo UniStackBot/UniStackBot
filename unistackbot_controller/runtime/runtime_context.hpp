@@ -82,11 +82,12 @@ public:
 	// Returned spans are borrowed until the next inline call or deactivation.
 	[[nodiscard]] bool rtStepInline(const unistackbot_algorithm::ObservationView & obs,
 		unistackbot_algorithm::CycleOutput & out, std::uint64_t * stop_generation = nullptr,
-		std::uint64_t * step_exec_ns = nullptr);
+		std::uint64_t * step_exec_ns = nullptr, OutputTiming * timing = nullptr);
 	void latchProtection() { protection_latched_.store(true); }
 	void clearProtection() { protection_latched_.store(false); }
 	// 取最新参考帧; 无新帧返回 false 且不触碰 dst
-	[[nodiscard]] bool rtTakeOutput(unistackbot_algorithm::CycleOutput & dst, std::uint64_t * stop_generation = nullptr);
+	[[nodiscard]] bool rtTakeOutput(unistackbot_algorithm::CycleOutput & dst, std::uint64_t * stop_generation = nullptr,
+		OutputTiming * timing = nullptr);
 
 	// ── I/O 侧 (宿主 ROS 回调线程; 非 RT) ──
 	// A concurrent emergency request always takes precedence over a watchdog stop.

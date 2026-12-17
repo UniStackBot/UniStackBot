@@ -302,6 +302,9 @@ void checkSensors()
 	read();
 	assert(obs[3].get_value() == 0 && obs[4].get_value() == stamp && obs[0].get_value() == .40);
 	assert(obs[35].get_value() == static_cast<double>(unistackbot_statemachine::NeutralState::kUnknown));
+	g_cap->bus_state = unistackbot_statemachine::NeutralState::kFault;
+	read();
+	assert(obs[35].get_value() == static_cast<double>(unistackbot_statemachine::NeutralState::kFault));
 	assert(obs[40].get_value() == 0 && obs[43].get_value() == 0 && obs[41].get_value() == 4);
 	g_cap->sensor_pending = true;
 	read();

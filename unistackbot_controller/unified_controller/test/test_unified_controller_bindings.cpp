@@ -25,9 +25,9 @@ void exercise(const std::string & mode, bool provide_health = false)
 	StateInterface roll("imu", "angular_velocity.x", &imu);
 	StateInterface spin("imu", "angular_velocity.z", &imu);
 	StateInterface angle("axis", "position", &position);
-	double valid = 1, stamp = 1.5;
+	double valid = 1, stamp = 1.5, newer = 1.75;
 	StateInterface axis_valid("axis", "feedback_valid", &valid), imu_valid("imu", "feedback_valid", &valid);
-	StateInterface axis_stamp("axis", "feedback_stamp", &stamp), imu_stamp("imu", "feedback_stamp", &stamp);
+	StateInterface axis_stamp("axis", "feedback_stamp", &stamp), imu_stamp("imu", "feedback_stamp", &newer);
 	unistackbot_controller::UnifiedController host;
 	rclcpp::NodeOptions options;
 	options.automatically_declare_parameters_from_overrides(true);
@@ -80,6 +80,11 @@ void exercise(const std::string & mode, bool provide_health = false)
 		[&](State::SharedPtr msg) {
 			assert((msg->observation_values == std::vector<double>{position, imu, imu}));
 			assert(msg->observation_names == Names({"axis","imu","imu"}) && msg->observation_valid[1]);
+			assert(msg->reference_sequence > 0);
+			if (provide_health) {
+				const auto & stamps = msg->observation_stamps_ns;
+				assert(stamps[1] == stamps[2] && stamps[1] == stamps[0] + 250000000);
+			}
 			++samples;
 		});
 	rclcpp::executors::SingleThreadedExecutor executor;
@@ -89,7 +94,20 @@ void exercise(const std::string & mode, bool provide_health = false)
 	const auto start = std::chrono::steady_clock::now();
 	while (samples < 11) { update(); executor.spin_some(); }
 	assert(std::chrono::steady_clock::now() - start < std::chrono::milliseconds(180));
-	if (provide_health) valid = 0;
+	if (provide_health) {
+		std::atomic<bool> done{false};
+		std::thread writer([&] {
+			while (!done.load()) {
+				stamp += .125;
+				newer += .125;
+				assert(update() == return_type::OK);
+			}
+		});
+		while (samples < 41) executor.spin_some();
+		done.store(true);
+		writer.join();
+		valid = 0;
+	}
 	else imu = std::numeric_limits<double>::quiet_NaN();
 	while (update() == return_type::OK) {}
 	assert(commands[0] == 7 && commands[1] == 8 && commands[2] == 9);

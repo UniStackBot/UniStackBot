@@ -196,11 +196,12 @@ bool AlgorithmRuntime::deactivate(const DeactivateRequest & request, std::string
 	return true;
 }
 
-bool AlgorithmRuntime::rtTakeOutput(CycleOutput & dst, std::uint64_t * stop_generation)
+bool AlgorithmRuntime::rtTakeOutput(CycleOutput & dst, std::uint64_t * stop_generation, OutputTiming * timing)
 {
 	const auto * slot = out_ch_.takeSlot();
 	if (!slot) return false;
 	if (stop_generation) *stop_generation = slot->stop_generation;
+	if (timing) *timing = slot->timing;
 	dst = slot->meta;
 	return true;
 }
@@ -314,7 +315,7 @@ void AlgorithmRuntime::workerMain()
 }
 
 bool AlgorithmRuntime::rtStepInline(const ObservationView & obs, CycleOutput & out,
-	std::uint64_t * generation, std::uint64_t * exec)
+	std::uint64_t * generation, std::uint64_t * exec, OutputTiming * timing)
 {
 	unsigned expected = 0;
 	if (!inline_gate_.compare_exchange_strong(expected, busy, std::memory_order_acquire)) return false;
@@ -327,6 +328,7 @@ bool AlgorithmRuntime::rtStepInline(const ObservationView & obs, CycleOutput & o
 	const bool ok = stepCycle(obs, slot, start);
 	if (exec) *exec = nanos(Clock::now()) - start;
 	if (!ok) return false;
+	if (timing) *timing = slot.timing;
 	out = slot.meta;
 	if (generation) *generation = slot.stop_generation;
 	return true;
@@ -395,7 +397,12 @@ bool AlgorithmRuntime::stepCycle(const ObservationView & observation, OutputSlot
 	// Rejected Stop cannot authorize a delegate output for this generation.
 	slot.stop_generation = stop_accepted_ ? stop_generation_ : 0;
 	auto & out = slot.meta;
+	// Bind to the borrowed input before step, independently of optional plugin echoes.
+	slot.timing.used_snapshot_id = observation.snapshot_id;
+	slot.timing.obs_stamp_ns = observation.freshest_sample_id;
+	slot.timing.step_start_ns = nanos(Clock::now());
 	const auto sr = plugin_raw_->step(input, out);
+	slot.timing.step_end_ns = nanos(Clock::now());
 	if (!slot.valid() || sr == unistackbot_algorithm::StepResult::kFault)
 	{
 		latchProtection();

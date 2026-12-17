@@ -122,12 +122,17 @@ private:
 	std::vector<double> last_refs_;      // 命令接口序的参考值
 	bool refs_valid_ = false;
 	std::atomic<bool> anchored_ = false;
-	struct TelemetryField {
-		std::atomic<double> value{0.};
-		std::atomic<bool> valid{false};
-		std::atomic<std::uint64_t> stamp{0};
+	struct TelemetrySnapshot {
+		std::vector<double> values;
+		std::vector<std::uint8_t> valid;
+		std::vector<std::uint64_t> stamps_ns;
+		std::uint64_t reference_sequence{};
 	};
-	std::unique_ptr<TelemetryField[]> telemetry_;
+	unistackbot_common::SpscSlotExchange<TelemetrySnapshot> telemetry_ch_;
+	TelemetrySnapshot last_telemetry_;  // publishState owns the only reader
+	std::atomic<bool> last_anchor_valid_{false};
+	std::uint64_t last_ref_seq_{}, cm_write_ns_{};
+	OutputTiming last_timing_{};
 	std::mutex lifecycle_io_;
 	bool configureFlight();
 	void recordFlight(std::uint64_t start, std::uint64_t generation);

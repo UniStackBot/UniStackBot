@@ -144,10 +144,15 @@ int main()
 		auto & slot = runtime.observationSlot();
 		for (auto & f : slot.fields) f.value = id;
 		slot.meta.snapshot_id = id;
+		slot.meta.freshest_sample_id = id * 10;
 		slot.meta.fields = {slot.fields.data(), slot.fields.size()};
 		runtime.rtPublishObservation();
 		CycleOutput out{};
-		if (!runtime.rtTakeOutput(out)) continue;
+		OutputTiming timing;
+		if (!runtime.rtTakeOutput(out, nullptr, &timing)) continue;
+		assert(timing.used_snapshot_id == out.used_snapshot_id);
+		assert(timing.obs_stamp_ns == timing.used_snapshot_id * 10);
+		assert(timing.step_start_ns >= timing.obs_stamp_ns && timing.step_end_ns >= timing.step_start_ns);
 		assert(out.refs.count == 180);
 		for (std::size_t i = 0; i < 180; ++i)
 			assert(out.refs[i].value == out.used_snapshot_id+i && out.refs[i].channel == i%3);
