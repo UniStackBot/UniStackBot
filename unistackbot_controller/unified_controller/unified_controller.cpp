@@ -86,6 +86,13 @@ controller_interface::CallbackReturn UnifiedController::on_init()
 			return controller_interface::CallbackReturn::ERROR;
 		capacity_.execution_mode = mode == "inline_rt" ? ExecutionMode::kInlineRt : ExecutionMode::kAsyncWorker;
 		capacity_.inline_rt_budget_ns = static_cast<std::uint64_t>(budget) * 1000;
+		async_output_timeout_ms_ = node->has_parameter("async_output_timeout_ms")
+			? node->get_parameter("async_output_timeout_ms").as_int() : 0;
+		if (async_output_timeout_ms_ < -1 || async_output_timeout_ms_ > INT64_MAX / 1000000 ||
+			period_us >= static_cast<double>(UINT64_MAX) / 10000)
+			return controller_interface::CallbackReturn::ERROR;
+		default_ttl_ns_ = async_output_timeout_ms_ > 0 ? async_output_timeout_ms_ * 1000000 :
+			std::max<std::uint64_t>(50000000, static_cast<std::uint64_t>(period_us * 10000));
 		overrun_limit_ = limit;
 		latch_hold_ = policy == "latch_hold";
 	} catch (const std::exception & e) {
@@ -346,14 +353,17 @@ controller_interface::CallbackReturn UnifiedController::configureRuntime()
 	std::snprintf(cfg.private_config_path, unistackbot_algorithm::kMaxNameLen, "%s",
 		private_config_path_.c_str());
 
-	runtime_ = std::make_unique<AlgorithmRuntime>();
+	auto next = std::make_shared<AlgorithmRuntime>();
 	std::string why;
-	if (!configurePlugin(*runtime_, algorithm_name_, cfg, why, capacity_))
+	if (!configurePlugin(*next, algorithm_name_, cfg, why, capacity_))
 	{
 		RCLCPP_ERROR(get_node()->get_logger(), "unified_controller: runtime configure 失败: %s",
 			why.c_str());
-		runtime_.reset();
 		return controller_interface::CallbackReturn::ERROR;
+	}
+	{
+		std::lock_guard<std::mutex> guard(runtime_mu_);
+		runtime_.swap(next);
 	}
 	RCLCPP_INFO(get_node()->get_logger(), "unified_controller: '%s' 已配置 (%zu 命令资源, %zu 观测绑定)",
 		algorithm_name_.c_str(), cfg.command_resources.count, bindings.size());
@@ -386,16 +396,21 @@ void UnifiedController::setupIo()
 			res->message = res->success ? "path=" + result.path + " frames=" + std::to_string(result.frames)
 				: "flight recorder dump failed or timed out";
 		}, rmw_qos_profile_services_default, dump_group_);
+	estop_group_ = node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+	stream_group_ = node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+	rclcpp::SubscriptionOptions options;
+	options.callback_group = estop_group_;
 	estop_service_ = node->create_service<EmergencyStop>("~/emergency_stop",
 		[this](EmergencyStop::Request::SharedPtr req, EmergencyStop::Response::SharedPtr res) {
 			res->success = handleEmergencyStop(req->enable, res->message);
-		});
+		}, rmw_qos_profile_services_default, estop_group_);
 	estop_subscription_ = node->create_subscription<std_msgs::msg::Bool>(estop_topic_, 10,
-		[this](std_msgs::msg::Bool::SharedPtr msg) { onEmergencyStopTopic(msg->data); });
+		[this](std_msgs::msg::Bool::SharedPtr msg) { onEmergencyStopTopic(msg->data); }, options);
+	options.callback_group = stream_group_;
 	// ~/command 点流 (reliable+KeepLast(1) 由 QoS override 预留给部署; 默认即可靠)
 	cmd_sub_ = node->create_subscription<Command>(
 		"~/command", rclcpp::QoS(1).reliable(),
-		[this](const Command::SharedPtr msg) { handleCommand(msg); });
+		[this](const Command::SharedPtr msg) { handleCommand(msg); }, options);
 	// ~/submit_command (短服务; 同一受理处理器)
 	submit_srv_ = node->create_service<SubmitCommand>(
 		"~/submit_command",
@@ -439,7 +454,9 @@ void UnifiedController::setupIo()
 	recover_srv_ = node->create_service<Recover>(
 		"~/recover",
 		[this](const Recover::Request::SharedPtr req, Recover::Response::SharedPtr res) {
-			std::lock_guard<std::mutex> lock(lifecycle_io_);
+			std::unique_lock<std::mutex> lock(lifecycle_io_);
+			const auto runtime = runtime_;
+			const auto target_gen = stopGeneration();
 			(void)req;
 			if (estop_active_) {
 				res->reason = "emergency stop active; clear emergency_stop first";
@@ -458,6 +475,7 @@ void UnifiedController::setupIo()
 			for (std::size_t i = 0; i < obs_res_.size(); ++i) {
 				if (!telemetry_[i].valid.load()) { res->reason = "invalid feedback"; return; }
 			}
+			lock.unlock();
 			// kResume 重试: kStopping→kStopped 过渡窗内 kReset 会被原库拒
 			// (实测 recover 撞过渡 → A5/A6 连锁), 有界重试覆盖该窗
 			AlgorithmCommand resume{};
@@ -471,16 +489,17 @@ void UnifiedController::setupIo()
 				{
 					resume.request_id.bytes[i] = static_cast<std::uint8_t>(0x40 + attempt);
 				}
-				const std::uint64_t ticket = runtime_->submitAsync(resume, stopGeneration());
+				if (estop_active_.load() || stopGeneration() != target_gen) break;
+				const std::uint64_t ticket = runtime->submitAsync(resume, target_gen);
 				unistackbot_controller::AdmissionMailbox m;
-				if (runtime_->waitAdmission(ticket, 2000, m) &&
+				if (runtime->waitAdmission(ticket, 2000, m) &&
 					m.admission.kind == unistackbot_algorithm::AdmissionKind::kAccepted)
 				{
 					accepted = true;
 					break;
 				}
 				why = m.detail.empty() ? "resume rejected (transition window?)" : m.detail;
-				std::this_thread::sleep_for(std::chrono::milliseconds(500));
+				if (attempt < 3) std::this_thread::sleep_for(std::chrono::milliseconds(500));
 			}
 			if (!accepted)
 			{
@@ -489,9 +508,18 @@ void UnifiedController::setupIo()
 				return;
 			}
 
-			runtime_->clearProtection();
+			lock.lock();
+			std::lock_guard<std::mutex> guard(runtime_mu_);
+			if (runtime != runtime_ || !runtime->activated() || estop_active_.load() ||
+				stopGeneration() != target_gen) {
+				res->reason = "runtime or stop generation changed";
+				return;
+			}
+			runtime->clearProtection();
+			last_output_ns_.store(monotonicNs());
 			consecutive_overruns_.store(0);
 			stop_phase_state_.store(0);
+			output_stale_latched_.store(false);
 			overrun_latched_.store(false);
 			estop_generation_.store(0);
 			res->accepted = true;
@@ -507,22 +535,26 @@ void UnifiedController::setupIo()
 
 bool UnifiedController::handleEmergencyStop(bool enable, std::string & message)
 {
-	std::lock_guard<std::mutex> lock(lifecycle_io_);
-	if (enable) {
-		// Preserve even a short assertion cleared between two update cycles.
-		if (!estop_active_.exchange(true)) estop_edges_.fetch_add(1);
-		if (!estop_generation_.load()) {
+	bool previous;
+	{
+		// Serialize each new rising edge with the final recovery commit only.
+		std::lock_guard<std::mutex> guard(runtime_mu_);
+		previous = estop_active_.exchange(enable);
+		if (enable && !previous) {
+			const auto generation = ++next_generation_;
+			estop_edges_.fetch_add(1);
 			stop_phase_state_.store(1);
-			estop_generation_.store(++next_generation_);
-			if (runtime_ && runtime_->activated()) {
-				runtime_->latchProtection();
-				runtime_->setHostStopTransaction(next_generation_);
+			estop_generation_.store(generation);
+			auto runtime = runtime_;
+			if (runtime && runtime->activated()) {
+				runtime->latchProtection();
+				runtime->setHostStopTransaction(generation);
 			}
 		}
-		message = "emergency stop active; drive enable preserved";
-	} else {
-		message = estop_active_ ? "emergency stop cleared" : "emergency stop already cleared";
-		estop_active_ = false;
+	}
+	if (enable) message = "emergency stop active; drive enable preserved";
+	else {
+		message = previous ? "emergency stop cleared" : "emergency stop already cleared";
 		if (estop_generation_.load()) message += "; holding current state until /recover";
 	}
 	return true;
@@ -542,7 +574,7 @@ void UnifiedController::handleCommand(const Command::SharedPtr msg)
 		msg->identity.generated_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
 			std::chrono::steady_clock::now().time_since_epoch()).count();
 	SubmitCommand::Response res;
-	if (!handleSubmit(*msg, res))
+	if (!handleSubmit(*msg, res, true))
 	{
 		RCLCPP_WARN_THROTTLE(get_node()->get_logger(), *get_node()->get_clock(), 2000,
 			"unified_controller: 点流命令被拒 (admission=%u reason=%u type=%u detail=%s)",
@@ -551,13 +583,15 @@ void UnifiedController::handleCommand(const Command::SharedPtr msg)
 	}
 }
 
-bool UnifiedController::handleSubmit(const Command & cmd, SubmitCommand::Response & res)
+bool UnifiedController::handleSubmit(const Command & cmd, SubmitCommand::Response & res, bool stream)
 {
-	std::lock_guard<std::mutex> lock(lifecycle_io_);
+	// io_storage_ is borrowed only until enqueue has copied all spans.
+	std::unique_lock<std::mutex> lock(lifecycle_io_);
 	if (stopGeneration()) {
 		res.admission = 2;
 		res.reason_code = static_cast<uint8_t>(unistackbot_algorithm::AdmissionReason::kSoftStop);
-		res.detail = estop_generation_.load() ? "emergency stop latched" : "inline_rt_overrun";
+		res.detail = estop_generation_.load() ? "emergency stop latched" :
+			(output_stale_latched_.load() ? "async_output_timeout" : "inline_rt_overrun");
 		return false;
 	}
 	if (runtime_ == nullptr || !runtime_->activated())
@@ -590,9 +624,18 @@ bool UnifiedController::handleSubmit(const Command & cmd, SubmitCommand::Respons
 		res.reason_code = static_cast<uint8_t>(unistackbot_algorithm::AdmissionReason::kInputInvalid);
 		return false;
 	}
-	const std::uint64_t ticket = runtime_->submitAsync(out);
+	const auto runtime = runtime_;
+	if (stream) {
+		if (runtime->submitFireAndForget(out)) return true;
+		res.admission = 2;
+		res.reason_code = static_cast<uint8_t>(unistackbot_algorithm::AdmissionReason::kCapacity);
+		res.detail = "command queue full or inactive";
+		return false;
+	}
+	const std::uint64_t ticket = runtime->submitAsync(out);
+	lock.unlock();
 	unistackbot_controller::AdmissionMailbox m;
-	if (!runtime_->waitAdmission(ticket, 2000, m))
+	if (!runtime->waitAdmission(ticket, 2000, m))
 	{
 		res.admission = 2;
 		res.reason_code = static_cast<uint8_t>(unistackbot_algorithm::AdmissionReason::kCapacity);   // 宿主受理等待超时: 契约域B 无 Timeout 档, 以 Capacity 表达容量/时限不可达
@@ -833,10 +876,15 @@ controller_interface::CallbackReturn UnifiedController::on_activate(const rclcpp
 	}
 	// A broadcast received in standby must also protect a later handover.
 	consecutive_overruns_.store(0);
-	if (const auto generation = stopGeneration()) {
-		stop_phase_state_.store(1);
-		runtime_->latchProtection();
-		runtime_->setHostStopTransaction(generation);
+	effective_ttl_ns_ = default_ttl_ns_;
+	last_output_ns_.store(monotonicNs());
+	{
+		std::lock_guard<std::mutex> guard(runtime_mu_);
+		if (const auto generation = stopGeneration()) {
+			stop_phase_state_.store(1);
+			runtime_->latchProtection();
+			runtime_->setHostStopTransaction(generation);
+		}
 	}
 	anchored_ = true;
 	RCLCPP_INFO(get_node()->get_logger(), "unified_controller: 激活 (非零锚定, 首参考=保持实测位)");
@@ -877,7 +925,7 @@ void UnifiedController::captureStop(std::uint64_t generation)
 	std::fill(estop_hold_refs_.begin(), estop_hold_refs_.end(), 0.);
 	for (std::size_t j = 0; j < routes_.size(); ++j) {
 		// A late delegate gets a static fallback until it supplies a braking frame.
-		if (policies_[j] == EstopPolicy::Delegate && generation != kOverrunStop) continue;
+		if (policies_[j] == EstopPolicy::Delegate && generation != kOverrunStop && generation != kOutputStaleStop) continue;
 		const int slot = routes_[j][0];
 		if (slot >= 0) {
 			const double pos = state_refs_[position_indices_[j]].get().get_value();
@@ -894,7 +942,7 @@ void UnifiedController::captureStop(std::uint64_t generation)
 			if (index >= 0) last_refs_[index] = estop_hold_refs_[index];
 	}
 	captured_generation_ = generation;
-	if (!delegated_) stop_phase_state_.store(2);
+	if (!delegated_ || generation == kOutputStaleStop) stop_phase_state_.store(2);
 }
 
 void UnifiedController::recordFlight(std::uint64_t start, std::uint64_t generation)
@@ -958,12 +1006,33 @@ controller_interface::return_type UnifiedController::update(const rclcpp::Time &
 	} else {
 		if (observed) runtime_->rtPublishObservation();
 		available = runtime_->rtTakeOutput(out, &frame_generation);
+		const auto now = monotonicNs();
+		if (available && out.valid_for_ns) {
+			const auto generated = static_cast<std::uint64_t>(out.generated_ns);
+			if (out.generated_ns < 0 || (now > generated && now - generated >= out.valid_for_ns))
+				available = false;
+		}
+		if (!stopGeneration()) {
+			if (available && !frame_generation) {
+				last_output_ns_.store(now);
+				effective_ttl_ns_ = !async_output_timeout_ms_ && out.valid_for_ns ?
+					out.valid_for_ns : default_ttl_ns_;
+			} else {
+				const auto last = last_output_ns_.load();
+				if (async_output_timeout_ms_ >= 0 && now >= last && now - last >= effective_ttl_ns_) {
+					output_stale_latched_.store(true);
+					runtime_->latchProtection();
+					stop_phase_state_.store(1);
+					runtime_->requestWatchdogStop(kOutputStaleStop);
+				}
+			}
+		}
 	}
 	const auto generation = stopGeneration();
 	if (generation && generation != captured_generation_) captureStop(generation);
 	if (!generation) captured_generation_ = 0;
-	const auto emergency = generation == kOverrunStop ? 0 : generation;
-	if (available && frame_generation == generation &&
+	const auto emergency = generation >= kOutputStaleStop ? 0 : generation;
+	if (available && generation != kOutputStaleStop && frame_generation == generation &&
 		(!generation || (delegated_ && out.output_class != unistackbot_algorithm::OutputClass::kNormal))) {
 		bool valid = true;
 		for (std::size_t i = 0; i < out.refs.count; ++i) {
@@ -1045,6 +1114,7 @@ void UnifiedController::publishState()
 	s.stop_phase_state = stop_phase_state_.load();
 	s.protection_latched = stopGeneration() || (runtime_ && runtime_->protectionLatched());
 	s.protection_reason = s.protection_latched ? "algorithm host protection" : "";
+	if (output_stale_latched_.load()) s.protection_reason = "async_output_timeout";
 	if (overrun_latched_.load()) s.protection_reason = "inline_rt_overrun";
 	if (estop_generation_.load()) s.protection_reason = estop_active_ ? "emergency_stop_active" : "emergency_stop_latched";
 	state_pub_->unlockAndPublish();

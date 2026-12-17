@@ -6,6 +6,10 @@
 #include <filesystem>
 #include <cstdlib>
 
+namespace host_test {
+extern std::atomic<bool> stall_step, stall_resume, in_resume;
+extern std::atomic<unsigned> streamed;
+}
 using controller_interface::CallbackReturn;
 using controller_interface::return_type;
 using namespace hardware_interface;
@@ -94,7 +98,7 @@ void exercise(const std::string & mode, bool provide_health = false)
 void checkPolicyAndRate(double hz, Names policies, bool valid,
 	const std::string & profile = "probe", const std::string & policy = "latch_hold")
 {
-	const bool record = profile == "watchdog" && policy == "latch_hold";
+	const bool record = (profile == "watchdog" && policy == "latch_hold") || profile == "stall";
 	char folder[] = "/tmp/inline-hold-XXXXXX";
 	if (record) assert(mkdtemp(folder));
 	unistackbot_controller::UnifiedController host;
@@ -102,7 +106,7 @@ void checkPolicyAndRate(double hz, Names policies, bool valid,
 	options.automatically_declare_parameters_from_overrides(true);
 	options.parameter_overrides({
 		rclcpp::Parameter("algorithm", "host_probe"), rclcpp::Parameter("private_config_path", profile),
-		rclcpp::Parameter("execution_mode", profile == "probe" ? "async_worker" : "inline_rt"),
+		rclcpp::Parameter("execution_mode", (profile == "probe" || profile == "stall") ? "async_worker" : "inline_rt"),
 		rclcpp::Parameter("flight_recorder.enabled", record),
 		rclcpp::Parameter("flight_recorder.output_dir", std::string(folder)),
 		rclcpp::Parameter("flight_recorder.capacity", 128),
@@ -116,6 +120,7 @@ void checkPolicyAndRate(double hz, Names policies, bool valid,
 		rclcpp::Parameter("observation_bindings.kind", Names{"position","position"}),
 		rclcpp::Parameter("observation_bindings.unit", Names{"rad","rad"}),
 		rclcpp::Parameter("estop_policies", policies), rclcpp::Parameter("state_publish_rate_hz", hz)});
+	if (profile == "stall") options.append_parameter_override("async_output_timeout_ms", 60);
 	if (profile == "disabled") options.append_parameter_override("inline_rt_budget_us", 0);
 	if (profile == "excess") options.append_parameter_override("inline_rt_budget_us", 2001);
 	assert((host.init("policy_probe", "", options) == return_type::OK) == valid);
@@ -221,6 +226,87 @@ void checkPolicyAndRate(double hz, Names policies, bool valid,
 	}
 	auto until = std::chrono::steady_clock::now() + 2s;
 	while (refs[0] != 7) { assert(std::chrono::steady_clock::now() < until); update(); }
+	if (profile == "stall") {
+		using namespace host_test;
+		using State = unistackbot_interface::msg::ControlState;
+		using Command = unistackbot_interface::msg::Command;
+		State::SharedPtr latest;
+		auto sub = node->create_subscription<State>("/policy_probe/state", 1,
+			[&](State::SharedPtr msg) { latest = msg; });
+		stall_step = true;
+		while (!latest || latest->protection_reason != "async_output_timeout") {
+			assert(std::chrono::steady_clock::now() < until);
+			update();
+			executor.spin_some();
+			std::this_thread::sleep_for(1ms);
+		}
+		assert(latest->protection_latched && latest->stop_phase_state == 2);
+		assert(refs[0] == arm && refs[1] == 0 && refs[2] == 0 && refs[3] == hand);
+		bool dumped = false;
+		while (!dumped) {
+			assert(std::chrono::steady_clock::now() < until);
+			update();
+			for (const auto & file : std::filesystem::directory_iterator(folder))
+				if (file.path().extension() == ".mcap" &&
+					file.path().filename().string().find("policy_probe_protection_latched_") == 0)
+					dumped = true;
+			std::this_thread::sleep_for(1ms);
+		}
+		stall_step = false;
+		assert(call(recover, std::make_shared<Recover::Request>())->accepted);
+		while (refs[0] != 7) { assert(std::chrono::steady_clock::now() < until); update(); }
+		assert(refs[1] == 8 && refs[2] == 9);
+		sub.reset();
+		executor.remove_node(host.get_node()->get_node_base_interface());
+		rclcpp::executors::MultiThreadedExecutor pool(rclcpp::ExecutorOptions(), 4);
+		pool.add_node(host.get_node()->get_node_base_interface());
+		std::thread spin([&] { pool.spin(); });
+		auto pub = node->create_publisher<Command>("/policy_probe/command", 1);
+		std::atomic<bool> done{false};
+		std::thread stream([&] {
+			Command msg;
+			msg.cmd_type = static_cast<uint8_t>(unistackbot_algorithm::CommandType::kJointServo);
+			msg.joint_targets = {"arm"};
+			msg.values = {.2};
+			while (!done.load()) {
+				pub->publish(msg);
+				std::this_thread::sleep_for(250us);
+			}
+		});
+		until = std::chrono::steady_clock::now() + 3s;
+		while (!streamed.load()) { assert(std::chrono::steady_clock::now() < until); update(); }
+		auto emergency = [&](bool enable) {
+			auto request = std::make_shared<EmergencyStop::Request>();
+			request->enable = enable;
+			auto future = stop->async_send_request(request);
+			assert(executor.spin_until_future_complete(future, 250ms) == rclcpp::FutureReturnCode::SUCCESS);
+			assert(future.get()->success);
+		};
+		emergency(true);
+		update();
+		assert(refs[0] == arm && refs[1] == 0 && refs[2] == 0);
+		emergency(false);
+		stall_resume = true;
+		auto pending = recover->async_send_request(std::make_shared<Recover::Request>());
+		while (!in_resume.load()) { assert(std::chrono::steady_clock::now() < until); update(); }
+		emergency(true);
+		update();
+		emergency(false);  // active is false again, but the generation changed
+		stall_resume = false;
+		assert(executor.spin_until_future_complete(pending, 2s) == rclcpp::FutureReturnCode::SUCCESS);
+		assert(!pending.get()->accepted);
+		auto rejected = submit->async_send_request(std::make_shared<SubmitCommand::Request>());
+		assert(executor.spin_until_future_complete(rejected, 2s) == rclcpp::FutureReturnCode::SUCCESS);
+		assert(rejected.get()->reason_code == 13);
+		done = true;
+		stream.join();
+		pool.cancel();
+		spin.join();
+		assert(host.on_deactivate(state) == CallbackReturn::SUCCESS);
+		host.release_interfaces();
+		std::puts("PASS async timeout, recovery, concurrent streaming and reasserted emergency");
+		return;
+	}
 	auto req = std::make_shared<EmergencyStop::Request>();
 	req->enable = true;
 	assert(call(stop,req)->success);
@@ -269,6 +355,7 @@ int main(int argc, char ** argv)
 	checkLegacyClaims();
 	const Names mixed{"hold_position","zero_velocity","zero_effort","delegate_to_algorithm"};
 	checkPolicyAndRate(200, mixed, false, "excess");
+	checkPolicyAndRate(200, {"hold_position","zero_velocity","zero_effort","hold_position"}, true, "stall");
 	checkPolicyAndRate(200, mixed, true, "disabled");
 	checkPolicyAndRate(200, mixed, true, "unsafe");
 	checkPolicyAndRate(200, mixed, true, "watchdog");

@@ -213,6 +213,17 @@ void AlgorithmRuntime::setHostStopTransaction(std::uint64_t tx_id)
 std::uint64_t AlgorithmRuntime::submitAsync(const AlgorithmCommand & cmd,
 	std::uint64_t recovery_generation)
 {
+	return enqueue(cmd, recovery_generation, true);
+}
+
+bool AlgorithmRuntime::submitFireAndForget(const AlgorithmCommand & cmd)
+{
+	return enqueue(cmd, 0, false) != 0;
+}
+
+std::uint64_t AlgorithmRuntime::enqueue(const AlgorithmCommand & cmd,
+	std::uint64_t recovery_generation, bool with_receipt)
+{
 	std::lock_guard<std::mutex> lk(mailbox_mu_);
 	if (!running_.load()) return 0;
 	auto * slot = commands_.tryReserveWrite();
@@ -222,20 +233,23 @@ std::uint64_t AlgorithmRuntime::submitAsync(const AlgorithmCommand & cmd,
 		cmd.ee_targets.count > ee_capacity_ || cmd.ee_offsets.count > ee_capacity_ ||
 		(cmd.joint_targets.count && !cmd.joint_targets.data) || (cmd.values.count && !cmd.values.data) ||
 		(cmd.ee_targets.count && !cmd.ee_targets.data) || (cmd.ee_offsets.count && !cmd.ee_offsets.data)) return 0;
-	const auto ticket = ticket_counter_ + 1;
-	auto & receipt = receipts_[ticket % commands_.capacity()];
-	// A timed-out waiter relinquishes its ticket but the writer still owns
-	// the result until it publishes ready. Never recycle a pending receipt.
-	if (receipt.ticket || !receipt.ready.load(std::memory_order_acquire)) return 0;
-	ticket_counter_ = ticket;
-	receipt.ticket = ticket;
-	receipt.ready = false;
+	std::uint64_t ticket = 0;
+	if (with_receipt) {
+		ticket = ticket_counter_ == UINT64_MAX ? 1 : ticket_counter_ + 1;
+		auto & receipt = receipts_[ticket % commands_.capacity()];
+		// A timed-out waiter relinquishes its ticket but the writer still owns
+		// the result until it publishes ready. Never recycle a pending receipt.
+		if (receipt.ticket || !receipt.ready.load(std::memory_order_acquire)) return 0;
+		ticket_counter_ = ticket;
+		receipt.ticket = ticket;
+		receipt.ready = false;
+	}
 	auto & entry = *slot;
 	entry.assign(cmd);
 	entry.ticket = ticket;
 	entry.recovery_generation = recovery_generation;
 	commands_.commitWrite();
-	return ticket;
+	return with_receipt ? ticket : 1;
 }
 
 bool AlgorithmRuntime::waitAdmission(std::uint64_t ticket, int timeout_ms, AdmissionMailbox & out)
@@ -366,10 +380,12 @@ bool AlgorithmRuntime::stepCycle(const ObservationView & observation, OutputSlot
 			else
 				a = {AdmissionKind::kRejected, unistackbot_algorithm::AdmissionReason::kNotReady, 0, false};
 		}
-		auto & r = receipts_[ticket % commands_.capacity()];
-		r.result.admission = a;
-		r.result.mode_epoch = last_epoch_.load() + (a.kind == AdmissionKind::kAccepted);
-		r.ready.store(true, std::memory_order_release);
+		if (ticket) {
+			auto & r = receipts_[ticket % commands_.capacity()];
+			r.result.admission = a;
+			r.result.mode_epoch = last_epoch_.load() + (a.kind == AdmissionKind::kAccepted);
+			r.ready.store(true, std::memory_order_release);
+		}
 		commands_.consumeRead();
 	}
 	// ③ 最新观测快照 (无新帧沿用旧值——RT 侧持续 publish 则每循环有新帧)

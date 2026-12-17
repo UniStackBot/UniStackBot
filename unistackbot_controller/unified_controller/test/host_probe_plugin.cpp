@@ -1,4 +1,6 @@
 #include <chrono>
+#include <atomic>
+#include <thread>
 #include <cstring>
 #include "unistackbot_contract/plugin_export.hpp"
 #include "unistackbot_algorithm/control/algorithm.hpp"
@@ -6,6 +8,9 @@
 namespace host_test
 {
 using namespace unistackbot_algorithm;
+// Test barriers belong only to the asynchronous probe.
+std::atomic<bool> stall_step{false}, stall_resume{false}, in_resume{false};
+std::atomic<unsigned> streamed{0};
 class Probe final : public ControlAlgorithm
 {
 	bool no_budget_ = false, mixed_ = false, stopping_ = false, watchdog_ = false;
@@ -36,10 +41,17 @@ public:
 		return result;
 	}
 	Admission submit(const AlgorithmCommand & cmd, const ObservationView &) override {
+		if (cmd.type == CommandType::kResume && stall_resume.load()) {
+			in_resume.store(true);
+			while (stall_resume.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			in_resume.store(false);
+		}
+		if (cmd.type == CommandType::kJointServo) ++streamed;
 		stopping_ = cmd.type == CommandType::kStop;
 		return {AdmissionKind::kAccepted, AdmissionReason::kNone, 0, false};
 	}
 	StepResult step(const CycleInput & in, CycleOutput & out) override {
+		while (stall_step.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		if (no_budget_ && in.step_deadline_ns) return StepResult::kFault;
 		if (!(in.actual_dt_s > 0) || (watchdog_ && !in.step_deadline_ns)) return StepResult::kFault;
 		if (watchdog_ && in.observation.fields[0].value == .5) {

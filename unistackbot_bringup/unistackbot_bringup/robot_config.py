@@ -41,7 +41,7 @@ class RobotConfig:
         return path
 
 
-EXECUTION_FIELDS = ('execution_mode', 'inline_rt_budget_us',
+EXECUTION_FIELDS = ('execution_mode', 'async_output_timeout_ms', 'inline_rt_budget_us',
                     'inline_rt_max_consecutive_overruns', 'inline_rt_overrun_policy')
 
 
@@ -253,6 +253,9 @@ def load_robot(share, *, robot='', config='', backend='', mode='', algorithm_mod
             params['state_publish_rate_hz'] = float(rate)
         if legacy:
             params['private_config_path'] = str(sources.resolve(params.get('private_config_path'), directory))
+        timeout = params.get('async_output_timeout_ms', 0)
+        if type(timeout) is not int or not -1 <= timeout <= (2**63-1)//1000000:
+            raise ValueError('invalid async_output_timeout_ms')
         ttl = params.get('stream_default_ttl_ms', 500)
         if type(ttl) is not int or not 0 < ttl <= (2**64-1)//1000000:
             raise ValueError('invalid stream_default_ttl_ms')

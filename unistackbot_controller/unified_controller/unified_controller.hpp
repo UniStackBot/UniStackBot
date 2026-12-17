@@ -72,6 +72,11 @@ private:
 	std::vector<std::string> ee_frames_;
 	RuntimeCapacityConfig capacity_;
 	static constexpr std::uint64_t kOverrunStop = UINT64_MAX;
+	static constexpr std::uint64_t kOutputStaleStop = UINT64_MAX - 1;
+	std::atomic<bool> output_stale_latched_{false};
+	std::atomic<std::uint64_t> last_output_ns_{0};
+	std::uint64_t effective_ttl_ns_ = 0, default_ttl_ns_ = 0;
+	std::int64_t async_output_timeout_ms_ = 0;
 	bool latch_hold_ = true;
 	std::uint64_t overrun_limit_ = 3, reported_overruns_ = 0;
 	std::atomic<std::uint64_t> overrun_count_{0}, consecutive_overruns_{0};
@@ -80,7 +85,8 @@ private:
 	std::uint64_t inline_exec_ns_ = 0;
 	std::uint64_t stopGeneration() const {
 		const auto stop = estop_generation_.load();
-		return stop ? stop : (overrun_latched_.load() ? kOverrunStop : 0);
+		return stop ? stop : (overrun_latched_.load() ? kOverrunStop :
+			(output_stale_latched_.load() ? kOutputStaleStop : 0));
 	}
 	std::vector<std::string> obs_interfaces_;
 	std::string health_mode_;
@@ -100,7 +106,10 @@ private:
 	std::vector<std::string> obs_names_;   // 观测绑定序 (ControlState.observation_names 同源)
 
 	// 运行时 + I/O
-	std::unique_ptr<AlgorithmRuntime> runtime_;
+	// Non-RT publication and stop/recovery commit only. The active RT owner
+	// is stable from activate through deactivate, with no shared_ptr copies.
+	std::mutex runtime_mu_;
+	std::shared_ptr<AlgorithmRuntime> runtime_;
 	rclcpp::Subscription<unistackbot_interface::msg::Command>::SharedPtr cmd_sub_;
 	rclcpp::Service<unistackbot_interface::srv::SubmitCommand>::SharedPtr submit_srv_;
 	rclcpp::Service<unistackbot_interface::srv::CommandReceipt>::SharedPtr receipt_srv_;
@@ -129,7 +138,7 @@ private:
 	std::atomic<std::uint64_t> estop_edges_{0};
 	std::uint64_t recorded_estop_edge_ = 0;
 	bool previous_protection_ = false;
-	rclcpp::CallbackGroup::SharedPtr dump_group_;
+	rclcpp::CallbackGroup::SharedPtr dump_group_, estop_group_, stream_group_;
 	rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr dump_service_;
 	std::uint64_t observation_snapshot_counter_ = 0;
 
@@ -149,7 +158,8 @@ private:
 	std::atomic<bool> estop_active_{false};
 	// Zero means released. The generation also fences in-flight worker output.
 	std::atomic<std::uint64_t> estop_generation_{0};
-	std::uint64_t next_generation_ = 0, captured_generation_ = 0;
+	std::atomic<std::uint64_t> next_generation_{0};
+	std::uint64_t captured_generation_ = 0;
 	std::atomic<std::uint8_t> stop_phase_state_{0};
 	void captureStop(std::uint64_t generation);
 	double state_publish_rate_hz_ = 50;
@@ -158,7 +168,7 @@ private:
 	void onEmergencyStopTopic(bool active);
 	void handleCommand(const unistackbot_interface::msg::Command::SharedPtr msg);
 	bool handleSubmit(const unistackbot_interface::msg::Command & cmd,
-		unistackbot_interface::srv::SubmitCommand::Response & res);
+		unistackbot_interface::srv::SubmitCommand::Response & res, bool stream = false);
 	bool buildAlgorithmCommand(const unistackbot_interface::msg::Command & msg,
 		unistackbot_algorithm::AlgorithmCommand & out);
 	[[nodiscard]] bool buildObservationView(unistackbot_algorithm::ObservationView & view);

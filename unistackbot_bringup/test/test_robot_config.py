@@ -353,6 +353,17 @@ class RobotConfigTest(unittest.TestCase):
                 compile_with(xml)
             compile_with(xml, **{field: base.limits['joint1'][field]})
 
+    def test_async_output_timeout(self):
+        for timeout in (-1, 0, 75):
+            cfg = load_robot(self.share, robot='piper',
+                             overlay=self.site(runtime=dict(async_output_timeout_ms=timeout)))
+            params = cfg.controllers[cfg.active[0]]['ros__parameters']
+            self.assertEqual(params['async_output_timeout_ms'], timeout)
+        for invalid in (-2, 1.5, True, 2**63):
+            with self.assertRaisesRegex(ValueError, 'async_output_timeout_ms'):
+                load_robot(self.share, robot='piper',
+                           overlay=self.site(runtime=dict(async_output_timeout_ms=invalid)))
+
     def test_overlay_and_sensors(self):
         base = load_robot(self.share, robot='xarm7_dual')
         root = ET.fromstring(base.urdf_xml)

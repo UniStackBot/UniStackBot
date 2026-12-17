@@ -95,6 +95,7 @@ public:
 		host_stop_tx_.compare_exchange_strong(empty, id);
 	}
 	void setHostStopTransaction(std::uint64_t tx_id);   // 停止快路径，每拍优先消费
+	[[nodiscard]] bool submitFireAndForget(const unistackbot_algorithm::AlgorithmCommand & cmd);
 	std::uint64_t submitAsync(const unistackbot_algorithm::AlgorithmCommand & cmd,
 		std::uint64_t recovery_generation = 0);   // 返回 ticket
 	// 受理阻塞等待 (有界; 超时返 false, ticket 作废不重试)
@@ -121,6 +122,8 @@ public:
 		PlanLedgerEntry & out) const;
 
 private:
+	std::uint64_t enqueue(const unistackbot_algorithm::AlgorithmCommand & cmd,
+		std::uint64_t recovery_generation, bool with_receipt);
 	void workerMain();
 	bool stepCycle(const unistackbot_algorithm::ObservationView &, OutputSlot &, std::uint64_t start_ns);
 	bool inline_mode_ = false, stop_accepted_ = false;

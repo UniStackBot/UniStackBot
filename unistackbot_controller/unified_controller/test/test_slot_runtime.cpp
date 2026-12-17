@@ -186,6 +186,10 @@ int main()
 	assert(ticket && !runtime.waitAdmission(ticket, 0, receipt));
 	assert(!runtime.submitAsync(expired));
 	assert(runtime.rtStepInline(initial.meta, discarded));
+	for (int i = 0; i < 10000; ++i) {
+		assert(runtime.submitFireAndForget(expired));
+		assert(runtime.rtStepInline(initial.meta, discarded));
+	}
 	const auto next = runtime.submitAsync(expired);
 	assert(next && runtime.rtStepInline(initial.meta, discarded));
 	assert(runtime.waitAdmission(next, 1, receipt) && receipt.admission.reason == AdmissionReason::kExpired);
