@@ -76,6 +76,8 @@ limits:
 |endpoint|非空字符串，与 connection 必选其一|主站 endpoint|
 |connection.peer_ip / peer_port / bind_port|仅 UDP，IPv4、1–65535 整数端口，bind_port 默认同 peer_port|拼接 peer_ip:peer_port:bind_port。bind_ip 不受支持|
 |protocol / statemachine|可选非空字符串|段级默认键，通用装配器允许节点模板覆盖|
+|command_timeout_s|可选正数，单位秒|缺省为 max(0.2, 10 / rate_hz)。命令断流时保持安全位置，速度和前馈力矩清零|
+|timing_mode|默认 detached|time_grid、phase_lock、hardware_paced 为预留值，当前三主站拒绝以这些模式启动|
 |rate_hz / wait_ready_s|正数 500 / 非负数 3|主站周期 / RobotSystem 等待秒数|
 |baudrate / stale_cycles|可选正整数|通用装配器的串口波特率 / 反馈失鲜拍数|
 |scheduling.thread_priority / cpu_affinity|可选整数|通用装配器写入 MasterConfig，由主站检查适用范围|
@@ -123,7 +125,7 @@ limits:
 
 `limits` 对所有后端生效。revolute 和 continuous 使用弧度，prismatic 使用米。连续轮没有位置硬挡，适配器需要有限的占位边界，编译器用 ±1e12，驱动轮采用 velocity 通道。`overlay.hardware.parts` 可按部件与关节覆盖，`overlay.hardware.limits` 可快捷收紧。最终有效值统一过 URDF 门禁。未写 max_velocity 时从 URDF 读取。
 
-real 按 `real_description`、`description.real`、`description.sim` 顺序选择几何入口。编译器展开一次，移除旧控制块和 Gazebo 控制插件，按总线生成 RobotSystem。命令通道来自 defaults 和 resource_overrides，每轴同时提供 position、velocity、effort、feedback_valid 与 feedback_stamp。通过 `allow_legacy_motion_params=true` 使用编译后的逐轴 motion。禁动轴仍保留在物理拓扑，但 RobotSystem 不导出命令接口，部署时需同步调整活动控制器资源。自动生成仅覆盖关节；自定义传感器块应沿用旧版显式描述。
+real 按 `real_description`、`description.real`、`description.sim` 顺序选择几何入口。编译器展开一次，移除旧控制块和 Gazebo 控制插件，按总线生成 RobotSystem。命令通道来自 defaults 和 resource_overrides，每轴同时提供 position、velocity、effort、feedback_valid 与 feedback_stamp_hi、feedback_stamp_lo。通过 `allow_legacy_motion_params=true` 使用编译后的逐轴 motion。禁动轴仍保留在物理拓扑，但 RobotSystem 不导出命令接口，部署时需同步调整活动控制器资源。自动生成仅覆盖关节；自定义传感器块应沿用旧版显式描述。
 
 运行 `ros2 run unistackbot_bringup dump_robot_config.py --robot xarm7_dual --backend real` 审阅 buses、loaded_files、limits 和控制器绑定。该命令不打开设备。独立 C++ 加载器只读取 hardware/2，输出按序的 RawBusSpec，未提供 URDF 时只传递显式 max_velocity。独立程序负责命令权限和限位执行。
 

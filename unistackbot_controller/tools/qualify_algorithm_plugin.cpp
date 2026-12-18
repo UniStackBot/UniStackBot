@@ -1,4 +1,4 @@
-// Offline ABI v5 qualification. No controller manager, robot or hardware is started.
+// Offline ABI v6 qualification. No controller manager, robot or hardware is started.
 #include "unified_controller/binding_types.hpp"
 #include "runtime/runtime_context.hpp"
 #include "runtime/plugin_loader.hpp"
@@ -233,7 +233,10 @@ class Probe {
 		for (std::size_t j = 0; j < positions.size(); ++j)
 			f.fields[f.position_rows[j]].value = positions[j];
 		const auto stamp = now();
-		for (auto & field : f.fields) field.stamp_ns = stamp;
+		for (auto & field : f.fields) {
+			field.stamp_ns = stamp;
+			field.receive_stamp = {field.stamp_ns, ClockDomain::kMonotonic, field.valid};
+		}
 		const auto result = plugin.activate(in.observation);
 		require(result.code == Status::kOk && result.module_initialized, "activate failed");
 	}
@@ -254,6 +257,7 @@ class Probe {
 		const auto stamp = now();
 		for (auto & field : f.fields) {
 			field.stamp_ns = stamp;
+			field.receive_stamp = {field.stamp_ns, obs.clock_domain, field.valid};
 			field.sample_id = obs.snapshot_id;
 		}
 		in.step_deadline_ns = stamp + static_cast<std::uint64_t>(budget * 1e3);
@@ -351,7 +355,7 @@ public:
 		const auto & caps = r.capabilities;
 		auto supports = [&](CommandType t) { return caps.supports[static_cast<unsigned>(t)]; };
 		require(caps.semantic_version == kAlgorithmAbiVersion && supports(CommandType::kStop) &&
-			supports(CommandType::kResume), "expected ABI v5 and Stop/Resume");
+			supports(CommandType::kResume), "expected ABI v6 and Stop/Resume");
 		require(!rt || caps.rt_safe, "plugin does not declare rt_safe");
 		if (supports(CommandType::kDirectReference)) {
 			motion.type = CommandType::kDirectReference;
@@ -380,7 +384,7 @@ public:
 		}
 		for (auto & field : f.fields) field.value = 0;
 		deactivate();
-		std::cout << "PASS 1 ABI v5, NaN/Inf, unknown command, runtime TTL, reference bounds\n";
+		std::cout << "PASS 1 ABI v6, NaN/Inf, unknown command, runtime TTL, reference bounds\n";
 	}
 
 	void lifecycle()

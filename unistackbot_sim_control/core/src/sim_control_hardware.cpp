@@ -190,7 +190,7 @@ hardware_interface::CallbackReturn SimControlHardware::on_init(const hardware_in
 				has_position = true;
 			}
 			else if (si.name != hardware_interface::HW_IF_VELOCITY && si.name != hardware_interface::HW_IF_EFFORT &&
-				si.name != "feedback_valid" && si.name != "feedback_stamp")
+				si.name != "feedback_valid" && si.name != "feedback_stamp_hi" && si.name != "feedback_stamp_lo")
 			{
 				ULOG_ERROR("Joint '%s' declares unsupported state interface '%s'", joint.name.c_str(), si.name.c_str());
 				return hardware_interface::CallbackReturn::ERROR;
@@ -210,7 +210,7 @@ hardware_interface::CallbackReturn SimControlHardware::on_init(const hardware_in
 	observed_effort_ = state_effort_;
 	fresh_.assign(joint_count, true);
 	feedback_valid_.assign(joint_count, 1);
-	feedback_stamp_.assign(joint_count, 0);
+	feedback_stamp_.assign(joint_count, {});
 	auto init_delay = [&](const char * name, Delay & delay) {
 		auto param = info_.hardware_parameters.find(name);
 		if (param == info_.hardware_parameters.end()) return true;
@@ -287,7 +287,8 @@ std::vector<hardware_interface::StateInterface> SimControlHardware::export_state
 	for (size_t i = 0; i < info_.joints.size(); ++i)
 	{
 		interfaces.emplace_back(info_.joints[i].name, "feedback_valid", &feedback_valid_[i]);
-		interfaces.emplace_back(info_.joints[i].name, "feedback_stamp", &feedback_stamp_[i]);
+		interfaces.emplace_back(info_.joints[i].name, "feedback_stamp_hi", &feedback_stamp_[i].hi);
+		interfaces.emplace_back(info_.joints[i].name, "feedback_stamp_lo", &feedback_stamp_[i].lo);
 		for (const auto & si : info_.joints[i].state_interfaces)
 		{
 			if (si.name == hardware_interface::HW_IF_POSITION)
@@ -397,7 +398,8 @@ hardware_interface::CallbackReturn SimControlHardware::on_activate(const rclcpp_
 	// 防线 arm (阶段0a): 基准 = 当前接口值; 真机驱动重写此处时先 read 再 cmd=state 再 arm
 	anchor_ = target_ = state_position_;
 	std::copy(anchor_.begin(), anchor_.end(), cmd_position_.begin());
-	const double stamp = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	const std::uint64_t stamp = std::chrono::duration_cast<std::chrono::nanoseconds>(
+		std::chrono::steady_clock::now().time_since_epoch()).count();
 	for (std::size_t i = 0; i < joints_.size(); ++i) {
 		cmd_velocity_[i] = cmd_effort_[i] = 0;
 		for (auto * delay : {&cmd_delay_, &state_delay_})
@@ -578,14 +580,15 @@ hardware_interface::return_type SimControlHardware::read(const rclcpp::Time & /*
 			ULOG_WARN("read 防线: 状态非有限, 已保持上一拍 (nonfinite=%lu)", static_cast<unsigned long>(fault_state_nonfinite_));
 		}
 	}
-	const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	const std::uint64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+		std::chrono::steady_clock::now().time_since_epoch()).count();
 	for (std::size_t i = 0; i < joints_.size(); ++i) {
 		auto sample = state_delay_.exchange(i, {state_position_[i], state_velocity_[i], state_effort_[i], now});
 		observed_position_[i] = sample.position;
 		observed_velocity_[i] = sample.velocity;
 		observed_effort_[i] = sample.effort;
 		feedback_valid_[i] = fresh_[i];
-		if (fresh_[i]) feedback_stamp_[i] = sample.stamp;
+		if (fresh_[i]) feedback_stamp_[i] = unistackbot_common::encodeUint64(sample.stamp);
 	}
 	state_delay_.advance();
 	return hardware_interface::return_type::OK;

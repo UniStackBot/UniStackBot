@@ -9,7 +9,7 @@
 | 层 | 你提供什么 | 框架负责什么 |
 |---|---|---|
 | 外部控制 | Python、PyTorch、VLA 或 RL 进程发 ROS 消息 | UnifiedController 解析资源，外部适配器限制参考并监测断流 |
-| 内部控制 | C++ ControlAlgorithm 插件，ABI v5 | 零 ROS AlgorithmRuntime 在工作线程或控制线程调用插件 |
+| 内部控制 | C++ ControlAlgorithm 插件，ABI v6 | 零 ROS AlgorithmRuntime 在工作线程或控制线程调用插件 |
 | 宿主 | 通道、观测与保护配置 | UnifiedController 认领 ros2_control 接口，发布状态、处理停止与恢复 |
 | 后端 | 模型及硬件描述 | mock 用 SimControlHardware，MuJoCo 和 Gazebo 用物理后端，真机用 RobotSystem |
 
@@ -146,7 +146,7 @@ ros2 run unistackbot_demo demo_joint_stream.py --controller piper_external_contr
 
 ### 同进程 C++ 插件
 
-推荐继承 AlgorithmBase，写 onStep 并用 UNISTACKBOT_EXPORT_ALGORITHM 导出。高级插件也可按 [ABI v5 头文件](https://github.com/UniStackBot/unistackbot_common/blob/unistackbot_22.04/unistackbot_contract/include/unistackbot_algorithm/control/algorithm.hpp)实现 configure、activate、submit、step、deactivate 五个纯虚方法。基类还提供默认虚析构。默认 async_worker 隔离计算耗时。只有已证明实时安全且要求同拍输出的插件才选 inline_rt。其默认预算为 0.5 × dt_s，同周期活跃内联宿主总预算不得超过控制周期的一半。
+推荐继承 AlgorithmBase，写 onStep 并用 UNISTACKBOT_EXPORT_ALGORITHM 导出。高级插件也可按 [ABI v6 头文件](https://github.com/UniStackBot/unistackbot_common/blob/unistackbot_22.04/unistackbot_contract/include/unistackbot_algorithm/control/algorithm.hpp)实现 configure、activate、submit、step、deactivate 五个纯虚方法。基类还提供默认虚析构。默认 async_worker 隔离计算耗时。只有已证明实时安全且要求同拍输出的插件才选 inline_rt。其默认预算为 0.5 × dt_s，同周期活跃内联宿主总预算不得超过控制周期的一半。
 
 ```bash
 out=$(mktemp -d)

@@ -1,6 +1,20 @@
 # 时间与实时性契约
 
-本页冻结测量口径与设计边界。当前运行时沿用 ABI v5。下表 TC 项是 v0.1.0 的 ABI v6 设计约束，不增加当前插件字段或可配置项。
+当前开发分支使用 ABI v6。宿主、内置适配器和仓外插件须一起重编，加载器会在创建实例前拒绝 ABI v5。包发行版本与算法 ABI 独立。
+
+### 观测时钟与接口迁移
+
+- ObservationView.clock_domain 和 Timestamp.domain 使用 ClockDomain。0 表示本机单调时钟，1 表示仿真时钟，2 表示设备时钟，3 表示墙钟。`tryDiffNs(newer, older, out)` 仅在双方有效、同域且顺序正确时写入差值。不同设备还须由调用方确认时钟源一致。
+- 每行 receive_stamp.ns 与兼容字段 stamp_ns 相等。CAN-FD、串口、UDP 记录合格反馈的本机接收时刻，Mock 保存生成模拟反馈时的单调时刻。无设备时钟时 sample_stamp 固定为设备域、0 ns、无效。插件可通过 StateView 的 clockDomain()、receiveTimestamp(i)、sampleTimestamp(i) 查询。
+- strict 为每个关节或传感器认领 `feedback_valid`、`feedback_stamp_hi`、`feedback_stamp_lo`。旧 XML 的单值秒接口须拆成两个接口。两段各承载 32 位无符号整数，纳秒值为 `(uint64_t(hi) << 32) | uint64_t(lo)`。调用 time_codec/stamp_codec.hpp 的 decodeUint64 校验，任一段非有限、负数、非整数或超过 4294967295 时该行无效。失鲜时保留历史数值和接收时间供诊断。
+- derived_from_host_clock 在启用 use_sim_time 时采用控制周期的仿真时间，否则取 steady_clock。仿真时间不能直接与本机单调的 T2、T3 做延迟差分。
+- 每个节点的 sequence 随合格解码递增。开启 export_bus_state 后，RobotSystem 在总线名下额外提供 bus_clock_domain 和 bus_feedback_seq_hi/lo。序号取本次启动以来最大的节点反馈序号，便于观察总线进度，不能证明所有节点都新鲜。
+
+### 总线命令时限
+
+hardware/2 可选正数 `command_timeout_s`。省略时按 max(0.2 秒, 10 / rate_hz) 计算。C++ MasterConfig 中 0 表示自动推导，负值仅用于离线关闭。超时从命令槽发布时刻起算，重复读取不会续期。超时后继续发送保持帧，速度和前馈力矩清零，保留安全位置及保持增益。每轮触发只累计一次 deadline_misses。新鲜命令会自动解除该保护，不能解除急停、故障或使能门控。
+
+timing_mode 默认为 detached。当前三主站只声明此能力，time_grid、phase_lock、hardware_paced 均在打开设备前拒绝。
 
 ## Time Contract
 

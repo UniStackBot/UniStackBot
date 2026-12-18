@@ -13,9 +13,9 @@
 | 变化维度 | 稳定隔离边界 | 核心不感知变化的方式 |
 |---|---|---|
 | **机器人形态** | `unistackbot.robot/2` + URDF 单源 + 动态资源绑定 | 无机型与自由度硬编码（单臂 / 双臂 / 轮式双臂 / 29 轴人形共用同一套控制器） |
-| **控制流派** | ABI v5 + `AlgorithmBase` 纯 `dlopen` + `RobotClient` | 传统控制、RL、VLA 全部落在契约之外，支持进程内实时插件与跨进程高频流热切 |
+| **控制流派** | ABI v6 + `AlgorithmBase` 纯 `dlopen` + `RobotClient` | 传统控制、RL、VLA 全部落在契约之外，支持进程内实时插件与跨进程高频流热切 |
 | **通信协议** | `unistackbot.hardware/2` + `MasterBase` / `ProtocolCore` / `NodeSafety` | 新总线与设备协议按工厂插件式扩展，不修改 `RobotSystem` 与控制核心 |
-| **执行后端** | 同构硬件状态契约（`feedback_valid` / `feedback_stamp`） | Mock / MuJoCo / Gazebo / 真机同构切换，上层控制器与算法零感知 |
+| **执行后端** | 同构硬件状态契约（`feedback_valid` / `feedback_stamp_hi`、`feedback_stamp_lo`） | Mock / MuJoCo / Gazebo / 真机同构切换，上层控制器与算法零感知 |
 
 **设计哲学与五层分工**
 
@@ -36,7 +36,7 @@
 ```mermaid
 flowchart TD
   Upper["VLA / RL / 传统控制"] -->|跨进程: RobotClient / ROS 2 Topic & Service| Host["UnifiedController (ROS 2 / ros2_control 生态接入)"]
-  Upper -->|进程内: AlgorithmBase + 纯 dlopen| Core["纯 C++ 实时控制核心 (AlgorithmRuntime / ABI v5 / unistackbot_common)"]
+  Upper -->|进程内: AlgorithmBase + 纯 dlopen| Core["纯 C++ 实时控制核心 (AlgorithmRuntime / ABI v6 / unistackbot_common)"]
   Host <--> Core
   Host <-->|ros2_control 统一接口| HW["ResourceManager"]
   HW --> Sim["仿真后端: Mock / MuJoCo / Gazebo"]
@@ -50,7 +50,7 @@ flowchart TD
 
 | 仓库 | 包数 | 内容 |
 |---|---:|---|
-| [unistackbot_common](https://github.com/UniStackBot/unistackbot_common) | 2 | 实时组件和 ABI v5 契约 |
+| [unistackbot_common](https://github.com/UniStackBot/unistackbot_common) | 2 | 实时组件和 ABI v6 契约 |
 | [unistackbot_interfaces](https://github.com/UniStackBot/unistackbot_interfaces) | 1 | ROS 2 消息与服务 |
 | [unistackbot_hardware](https://github.com/UniStackBot/unistackbot_hardware) | 6 | 总线、协议、状态机与三主站 |
 | [unistackbot_robots](https://github.com/UniStackBot/unistackbot_robots) | 2 | 五款机器人描述与 MoveIt 配置 |
@@ -272,7 +272,7 @@ ros2 run unistackbot_demo demo_external_algorithm.py --controller piper_external
 |---|---|
 | `unistackbot_common` | 零 ROS 的 C++17 实时基础设施，包括无锁队列、异步日志、实时统计、滤波和轨迹整形 |
 | `unistackbot_interface` | ROS 消息、服务及共享数据类型 |
-| `unistackbot_contract` | 零 ROS 的 ABI v5 契约和冗余偏好类型 |
+| `unistackbot_contract` | 零 ROS 的 ABI v6 契约和冗余偏好类型 |
 | `unistackbot_builtin_plugins` | 内置关节位置和外部参考适配器 |
 | `unistackbot_algorithm` | 可选运动学接口和 FK 库 |
 | `unistackbot_algorithm_solvers` | IK 与全身求解器参考实现 |

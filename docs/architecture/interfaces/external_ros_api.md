@@ -141,7 +141,7 @@ Trigger 请求为空，响应含 success、message。mock 自带上述仿真服�
 | reference_sequence、observation_snapshot_id | 各 uint64 | 参考序号、观测快照编号；当前话题不提供递增计数。 |
 | stop_phase、stop_phase_state | 各 uint8 | stop_phase 未填充。stop_phase_state 为 0 未触发、1 捕获中或托管制动中、2 已捕获或托管已保持。 |
 | observation_names、observation_values | string[]、float64[] | 按观测绑定行排列，可有同名多行；单位取该行的 unit。包含非关节传感器。 |
-| observation_valid、observation_stamps_ns | bool[]、uint64[] | 与上述两数组同序；有效位与采样时间 ns。strict 取硬件健康接口，derived_from_host_clock 使用宿主单调时钟。 |
+| observation_valid、observation_stamps_ns | bool[]、uint64[] | 与上述两数组同序；有效位与接收或派生时间 ns。strict 使用单调时钟，derived_from_host_clock 在 use_sim_time 开启时使用仿真时钟，否则使用单调时钟。 |
 | joint_positions、joint_velocities、joint_efforts | 各 float64[] | 分别收集 position、velocity、effort 接口行。长度各自由绑定决定；不要用全观测数组下标访问这三组。 |
 | module_telemetry_mask | uint8 | 模块遥测位图，当前保留。 |
 | protection_latched、protection_reason | bool、string | 运行时保护或急停锁存。原因依次优先报告 emergency_stop_active、emergency_stop_latched、inline_rt_overrun、algorithm host protection，无保护时为空。 |
@@ -248,22 +248,22 @@ inline_rt 配置时尝试进程级 mlockall，失败告警并继续。框架只�
 
 内联每拍测量命令消费和插件步进耗时。超时先累计次数，再由非实时状态发布回调限流告警。连续超限且策略为 latch_hold 时，当拍拦截迟到输出，按资源保持实测位置、归零速度和力矩，保持驱动使能。委托资源先执行静态保持，再接收匹配停止代次的制动输出。状态报告 `inline_rt_overrun`，启用飞行记录时自动触发 `protection_latched`。命令被拒，原因码 13。确认反馈有效、保持完成后调用 recover 清锁并重锚。若同时有急停，先按下文解除急停。超时检测依赖插件返回，不能中断未返回的调用。
 
-| ABI v5 字段 | 语义 |
+| ABI v6 字段 | 语义 |
 |---|---|
 | AlgorithmCapabilities.rt_safe | 默认 false。实时插件仅在 configure 分配，恢复重锚也必须符合实时约束 |
 | AlgorithmConfig.command_channel_masks | 按资源逐项编码，位置为 1、速度为 2、力矩为 4，可按位组合 |
 | ObservationBinding.interface_name | 与资源名配对的原始接口名，可区分传感器分量 |
 | CycleInput.actual_dt_s、step_deadline_ns、mode_epoch | 实测周期间隔（秒）、绝对单调截止时间（纳秒，0 表示未设置）、上一有效输出代次 |
 
-插件收到 kStop 后须报告 kStopping / kBraking，稳定后报告 kHolding / kHolding。已静止可直接保持。详见[插件握手表](../../guides/writing_control_algorithm_plugin.md#abi-v5-的输入与实时承诺)。内联模式不支持需要规划账本的命令。
+插件收到 kStop 后须报告 kStopping / kBraking，稳定后报告 kHolding / kHolding。已静止可直接保持。详见[插件握手表](../../guides/writing_control_algorithm_plugin.md#abi-v6-的输入与实时承诺)。内联模式不支持需要规划账本的命令。
 
 ### RobotSystem 非关节传感器
 
 `ros2_control` 中的 `<sensor>` 使用独立于关节的状态接口，不导出命令。传感器名须非空且与全部关节及其他传感器名不同。每个传感器至少包含一个非空且不重复的业务接口。显式声明的健康接口会被过滤并由框架统一追加。
 
-导出顺序为原有关节状态、可选 `<bus>/bus_state`，再按声明顺序逐个导出传感器的全部业务标量、`<sensor>/feedback_valid`、`<sensor>/feedback_stamp`。没有传感器时，接口数量与顺序保持原样。初始值及重新配置后的值为零。
+导出顺序为原有关节状态、可选总线状态与时间接口（bus_state、bus_clock_domain、bus_feedback_seq_hi、bus_feedback_seq_lo），再按声明顺序逐个导出传感器的全部业务标量、`<sensor>/feedback_valid`、`<sensor>/feedback_stamp_hi`、`<sensor>/feedback_stamp_lo`。初始值及重新配置后的值为零。
 
-主站按独立节拍馈送快照。有效帧更新数值与单调源时间（纳秒转秒），有效位为 1。失鲜帧仅清零有效位，保留上一有效值和时间戳。无新帧时状态保持。将 `observation_bindings.resource` 与 `interface` 分别设置为传感器名和分量名，strict 模式读取伴生健康接口，宿主通过 ABI v5 的 `interface_name` 区分分量。参见[非关节传感器接入示例](../../guides/sim2real_backend_guide.md#接入非关节传感器)。
+主站按独立节拍馈送快照。有效帧更新数值与单调接收时间（整数纳秒分高低两段），有效位为 1。失鲜帧仅清零有效位，保留上一有效值和时间戳。无新帧时状态保持。将 `observation_bindings.resource` 与 `interface` 分别设置为传感器名和分量名，strict 模式读取伴生健康接口，宿主通过 ABI v6 的 `interface_name` 区分分量。参见[非关节传感器接入示例](../../guides/sim2real_backend_guide.md#接入非关节传感器)。
 
 ### RT 飞行记录
 

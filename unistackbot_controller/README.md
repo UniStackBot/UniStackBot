@@ -8,7 +8,7 @@ ControlAlgorithm 插件用 unistackbot_contract 注册，C++ 类仍为 `unistack
 
 | 类型 | 用途 |
 |---|---|
-| `unistackbot_controller/UnifiedController` | 按配置认领命令与观测接口，将控制交给 ABI v5 算法插件，处理反馈健康、急停和恢复 |
+| `unistackbot_controller/UnifiedController` | 按配置认领命令与观测接口，将控制交给 ABI v6 算法插件，处理反馈健康、急停和恢复 |
 | `unistackbot_controller/EeStateBroadcaster` | 仅读取关节状态，按配置计算正运动学，以 `geometry_msgs/PoseStamped` 发布到 `/ee_state`，默认 50 Hz |
 
 关节状态由标准 `joint_state_broadcaster/JointStateBroadcaster` 发布。消费端按关节名匹配数据。整机启动与宿主组合见 [bringup](../unistackbot_bringup/README.md)。

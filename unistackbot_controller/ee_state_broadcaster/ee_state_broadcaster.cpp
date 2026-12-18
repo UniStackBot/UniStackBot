@@ -1,3 +1,4 @@
+#include "time_codec/stamp_codec.hpp"
 #include "ee_state_broadcaster/ee_state_broadcaster.hpp"
 
 #include <algorithm>
@@ -102,12 +103,13 @@ const
 	{
 		for (const auto & name : fk_->jointNames())
 		{
-			// D2 (EEB 批): 健康门控开启时追加认领 feedback_valid/feedback_stamp
+			// D2 (EEB 批): 健康门控开启时追加认领 feedback_valid/feedback_stamp_hi/lo
 			// (按 FK 链关节名; 不混入 FK 位置数组——update 按 interface_name 分流)
 			if (health_enabled_)
 			{
 				conf.names.push_back(name + "/feedback_valid");
-				conf.names.push_back(name + "/feedback_stamp");
+				conf.names.push_back(name + "/feedback_stamp_hi");
+				conf.names.push_back(name + "/feedback_stamp_lo");
 			}
 			conf.names.push_back(name + "/position");
 		}
@@ -118,7 +120,7 @@ const
 controller_interface::CallbackReturn EeStateBroadcaster::on_activate(const rclcpp_lifecycle::State & /*previous_state*/)
 {
 	const std::size_t n = fk_ ? fk_->jointCount() : 0u;
-	const std::size_t expect = health_enabled_ ? n * 3 : n;   // pos + (valid+stamp)
+	const std::size_t expect = health_enabled_ ? n * 4 : n;   // pos + (valid+stamp)
 	if (state_interfaces_.size() != expect)
 	{
 		ULOG_ERROR("%s: 接口数不匹配 (state=%zu 期望=%zu, 链=%zu)", kPluginName,
@@ -127,13 +129,16 @@ controller_interface::CallbackReturn EeStateBroadcaster::on_activate(const rclcp
 	}
 	// 按名映射: 接口声明序 != FK 链序 (真雷, 与 CM 同款处理)
 	const auto & chain_names = fk_->jointNames();
-	chain_from_iface_.assign(state_interfaces_.size(), static_cast<std::size_t>(-1));
+	positions_.resize(n);
+	published_ = false;
 	pos_idx_.assign(n, static_cast<std::size_t>(-1));
 	if (health_enabled_)
 	{
 		valid_idx_.assign(n, static_cast<std::size_t>(-1));
 		stamp_idx_.assign(n, static_cast<std::size_t>(-1));
-		last_stamp_.assign(n, -1.0);   // 源时间缓存 (激活期重置)
+		low_idx_.assign(n, static_cast<std::size_t>(-1));
+		stamps_.resize(n);
+		last_stamp_.assign(n, 0);   // 源时间缓存 (激活期重置)
 	}
 	for (std::size_t i = 0; i < state_interfaces_.size(); ++i)
 	{
@@ -146,24 +151,15 @@ controller_interface::CallbackReturn EeStateBroadcaster::on_activate(const rclcp
 		}
 		const std::size_t chain_pos = static_cast<std::size_t>(it - chain_names.begin());
 		const std::string in = state_interfaces_[i].get_interface_name();
-		if (in == "position") { chain_from_iface_[i] = chain_pos; pos_idx_[chain_pos] = i; }
+		if (in == "position") { pos_idx_[chain_pos] = i; }
 		else if (health_enabled_ && in == "feedback_valid") { valid_idx_[chain_pos] = i; }
-		else if (health_enabled_ && in == "feedback_stamp") { stamp_idx_[chain_pos] = i; }
+		else if (health_enabled_ && in == "feedback_stamp_lo") { low_idx_[chain_pos] = i; }
+		else if (health_enabled_ && in == "feedback_stamp_hi") { stamp_idx_[chain_pos] = i; }
 	}
-	// Q 缺项检查: 健康开启时每链关节必须三通道齐备 (缺 = 拒激活, 不伪造有效)
-	if (health_enabled_)
-	{
-		for (std::size_t c = 0; c < n; ++c)
-		{
-			if (pos_idx_[c] == static_cast<std::size_t>(-1) ||
-				valid_idx_[c] == static_cast<std::size_t>(-1) ||
-				stamp_idx_[c] == static_cast<std::size_t>(-1))
-			{
-				ULOG_ERROR("%s: 链关节 %s 缺 position/valid/stamp 通道之一——拒激活",
-					kPluginName, chain_names[c].c_str());
-				return controller_interface::CallbackReturn::ERROR;
-			}
-		}
+	for (std::size_t c = 0; c < n; ++c) {
+		if (pos_idx_[c] >= expect || (health_enabled_ &&
+			(valid_idx_[c] >= expect || stamp_idx_[c] >= expect || low_idx_[c] >= expect)))
+			return controller_interface::CallbackReturn::ERROR;
 	}
 	last_pub_ = rclcpp::Time(0, 0, get_node()->get_clock()->get_clock_type());
 	ULOG_INFO("%s: 激活 (%zu 关节 FK)", kPluginName, n);
@@ -186,62 +182,20 @@ controller_interface::return_type EeStateBroadcaster::update(const rclcpp::Time 
 	}
 	last_pub_ = time;
 
-	// D2-R6: 采集 + 源时间缓存判定 (非 RT 单写者; 健康开启时三通道按名映射)
-	bool all_valid = true;
-	bool any_new = false;
-	std::vector<double> q(fk_->jointCount(), 0.0);
-	std::vector<double> stamps(fk_->jointCount(), -1.0);
-	std::vector<bool> finite_ok(fk_->jointCount(), true);
-	for (std::size_t i = 0; i < state_interfaces_.size(); ++i)
-	{
-		const double v = state_interfaces_[i].get_value();
-		const std::string in = state_interfaces_[i].get_interface_name();
-		if (health_enabled_ && in == "feedback_valid")
-		{
-			if (v < 0.5) { all_valid = false; }
-		}
-		else if (health_enabled_ && in == "feedback_stamp")
-		{
-			// 跳过: stamp 经下方 pos 通道循环按 pos_idx_/stamp_idx_ 配对采集
-		}
-		else
-		{
-			const std::size_t c = chain_from_iface_[i];
-			if (c == static_cast<std::size_t>(-1) || !std::isfinite(v))
-			{
-				finite_ok[c == static_cast<std::size_t>(-1) ? 0 : c] = false;
-				continue;
-			}
-			q[c] = v;
-		}
+	bool any_new = !published_;
+	for (std::size_t c = 0; c < positions_.size(); ++c) {
+		positions_[c] = state_interfaces_[pos_idx_[c]].get_value();
+		if (!std::isfinite(positions_[c])) return controller_interface::return_type::OK;
+		if (!health_enabled_) continue;
+		const double flag = state_interfaces_[valid_idx_[c]].get_value();
+		if (!std::isfinite(flag) || flag < 0.5 || !unistackbot_common::decodeUint64(
+			state_interfaces_[stamp_idx_[c]].get_value(), state_interfaces_[low_idx_[c]].get_value(), stamps_[c]))
+			return controller_interface::return_type::OK;
+		any_new |= stamps_[c] != last_stamp_[c];
 	}
-	if (health_enabled_ && all_valid)
-	{
-		for (std::size_t c = 0; c < fk_->jointCount(); ++c)
-		{
-			const double t = state_interfaces_[stamp_idx_[c]].get_value();
-			stamps[c] = t;
-			if (t != last_stamp_[c]) { any_new = true; }   // 任一源时间推进 = 有新样本
-		}
-		if (!any_new)
-		{
-			return controller_interface::return_type::OK;   // 源时间全部未变: 不发新 FK (不重打戳)
-		}
-		for (std::size_t c = 0; c < fk_->jointCount(); ++c)
-		{
-			if (!finite_ok[c] || !std::isfinite(q[c])) { all_valid = false; }
-		}
-	}
-	if (health_enabled_ && !all_valid)
-	{
-		return controller_interface::return_type::OK;   // 失效/非有限: 不生成新 FK 观测
-	}
-	if (health_enabled_ && !all_valid)
-	{
-		return controller_interface::return_type::OK;   // 失效: 不生成新 FK 观测 (/ee_state 静默)
-	}
+	if (health_enabled_ && !any_new) return controller_interface::return_type::OK;
 	unistackbot_algorithm::CartesianPose pose;
-	if (!fk_->fk(q, pose, fk_scratch_))
+	if (!fk_->fk(positions_, pose, fk_scratch_))
 	{
 		return controller_interface::return_type::OK;   // FK 异常: 跳过本拍 (下拍重试)
 	}
@@ -263,7 +217,8 @@ controller_interface::return_type EeStateBroadcaster::update(const rclcpp::Time 
 		// trylock 失败不提交——缓存须与实际发布对齐, D2-R4 验收指正)
 		if (health_enabled_)
 		{
-			last_stamp_ = stamps;
+			last_stamp_.swap(stamps_);
+			published_ = true;
 		}
 	}
 	return controller_interface::return_type::OK;

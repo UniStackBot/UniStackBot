@@ -607,7 +607,7 @@ class RobotConfigTest(unittest.TestCase):
                         params = {p.get('name'): p.text for p in axis.findall('param')}
                         self.assertEqual(float(params['max_velocity']), real.limits[n]['max_velocity'])
                         self.assertEqual({s.get('name') for s in axis.findall('state_interface')},
-                                         {'position', 'velocity', 'effort', 'feedback_valid', 'feedback_stamp'})
+                                         {'position', 'velocity', 'effort', 'feedback_valid', 'feedback_stamp_hi', 'feedback_stamp_lo'})
                         drive = n.startswith('wheel_motor')
                         self.assertEqual(axis.find('command_interface').get('name'), 'velocity' if drive else 'position')
                         self.assertEqual(params['disabled_policy'], 'stop' if drive else 'hold_position')
@@ -631,6 +631,10 @@ class RobotConfigTest(unittest.TestCase):
         hw = self.root/'udp.yaml'
         hw.write_text(f"""schema: unistackbot.hardware/2
 extends: {fixture/'board.yaml'}
+buses:
+  loopback:
+    command_timeout_s: 0.125
+    timing_mode: detached
 device_profiles:
   arm_motor:
     gains: {{kp: 1, kd: 2, pcl_kp: 3}}
@@ -654,6 +658,8 @@ parts:
         system = ET.fromstring(cfg.urdf_xml).find('ros2_control')
         self.assertEqual(system.findtext("hardware/param[@name='endpoint']"), '127.0.0.1:39001:39002')
         self.assertEqual(system.findtext("hardware/param[@name='board_ctrl_words']"), '0x04,0x00,0x00,0x00')
+        self.assertEqual(system.findtext("hardware/param[@name='timing_mode']"), "detached")
+        self.assertEqual(system.findtext("hardware/param[@name='command_timeout_s']"), "0.125")
         self.assertEqual(system.find('joint').get('name'), 'joint2')
         rows = {j.get('name'): {p.get('name'): p.text for p in j.findall('param')} for j in system.findall('joint')}
         self.assertTrue(all(p['motion'] == 'false' for p in rows.values()))
@@ -669,6 +675,8 @@ parts:
                 {'buses': {'loopback': {'endpoint': 'bad'}}},
                 {'buses': {'loopback': {'connection': {'bind_ip': '127.0.0.1'}}}},
                 {'buses': {'loopback': {'board_ctrl_words': [0, 0, 0, 256]}}},
+                {"buses": {"loopback": {"command_timeout_s": 0}}},
+                {"buses": {"loopback": {"timing_mode": "invalid"}}},
                 {'buses': {'loopback': {'rate_hz': '500'}}},
                 {'parts': {'arm': {'bus': 'missing'}}},
                 {'parts': {'arm': {'enabled': False, 'joints': {'joint1': {'motion': True}}}}},

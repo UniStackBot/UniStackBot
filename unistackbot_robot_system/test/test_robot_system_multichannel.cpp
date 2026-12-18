@@ -70,6 +70,8 @@ void reject(const hardware_interface::HardwareInfo & info)
 void checkChannels()
 {
 	auto info = mixedRobot();
+	info.hardware_parameters["command_timeout_s"] = "0.125";
+	info.hardware_parameters["timing_mode"] = "phase_lock";
 	for (const auto & key : {"disabled_policy", "can_send_id", "node_id", "kp"}) {
 		auto bad = info;
 		bad.joints[0].parameters[key] = std::string(key) == "node_id" ? "256" : "bogus";
@@ -85,6 +87,7 @@ void checkChannels()
 	RobotSystem robot;
 	assert(robot.on_init(info) == CallbackReturn::SUCCESS);
 	const auto & cfg = g_cap->config;
+	assert(cfg.command_timeout_s == 0.125 && cfg.timing_mode == unistackbot_bus::TimingMode::kPhaseLock);
 	assert(cfg.nodes.size() == 7 && cfg.endpoint == "vcan0" && cfg.baudrate == 115200);
 	assert(cfg.cpu_affinity == -1 && cfg.thread_priority == 70 && cfg.stale_cycles == 25);
 	assert(cfg.protocol == "segment" && cfg.statemachine == "default");
@@ -106,7 +109,7 @@ void checkChannels()
 		cmd[i].set_value(9);
 	}
 	auto observations = robot.export_state_interfaces();
-	assert(observations.size() == 35);
+	assert(observations.size() == 42);
 	const rclcpp::Time now(0);
 	const auto dt = rclcpp::Duration::from_seconds(.002);
 	assert(robot.write(now, dt) == return_type::OK);
@@ -147,7 +150,7 @@ void checkBusState()
 		}
 		RobotSystem defaults;
 		assert(defaults.on_init(large) == CallbackReturn::SUCCESS);
-		assert(defaults.export_state_interfaces().size() == 26 * 5);
+		assert(defaults.export_state_interfaces().size() == 26 * 6);
 	}
 	info.hardware_parameters["export_bus_state"] = "invalid";
 	reject(info);
@@ -155,12 +158,12 @@ void checkBusState()
 	RobotSystem robot;
 	assert(robot.on_init(info) == CallbackReturn::SUCCESS);
 	const auto observations = robot.export_state_interfaces();
-	assert(observations.size() == 36 && observations.back().get_name() == "capture/bus_state");
-	assert(observations.back().get_value() == 0);
+	assert(observations.size() == 46 && observations[42].get_name() == "capture/bus_state");
+	assert(observations[42].get_value() == 0);
 	for (auto state : {NeutralState::kEnabled, NeutralState::kUnknown, NeutralState::kFault}) {
 		g_cap->bus_state = state;
 		assert(robot.read(rclcpp::Time(0), rclcpp::Duration::from_seconds(.002)) == return_type::OK);
-		assert(observations.back().get_value() == static_cast<double>(state));
+		assert(observations[42].get_value() == static_cast<double>(state));
 	}
 }
 
@@ -239,7 +242,7 @@ void checkSensors()
     <state_interface name="angular_velocity.y"/>
     <state_interface name="angular_velocity.z"/>
     <state_interface name="linear_acceleration.z"/>
-    <state_interface name="feedback_stamp"/>
+    <state_interface name="feedback_stamp_hi"/>
   </sensor>
   <sensor name="ft_wrist"><state_interface name="force.z"/></sensor>)");
 	for (const auto & bad_name : {"arm", "imu_chassis", ""}) {
@@ -266,33 +269,37 @@ void checkSensors()
 	rclcpp_lifecycle::State state;
 	assert(robot.on_configure(state) == CallbackReturn::SUCCESS);
 	const auto obs = robot.export_state_interfaces();
-	const std::vector<std::string> tail{"capture/bus_state", "imu_chassis/angular_velocity.x",
+	const std::vector<std::string> tail{"capture/bus_state", "capture/bus_clock_domain",
+		"capture/bus_feedback_seq_hi", "capture/bus_feedback_seq_lo", "imu_chassis/angular_velocity.x",
 		"imu_chassis/angular_velocity.y", "imu_chassis/angular_velocity.z",
-		"imu_chassis/linear_acceleration.z", "imu_chassis/feedback_valid", "imu_chassis/feedback_stamp",
-		"ft_wrist/force.z", "ft_wrist/feedback_valid", "ft_wrist/feedback_stamp"};
-	assert(obs.size() == 35 + tail.size());
+		"imu_chassis/linear_acceleration.z", "imu_chassis/feedback_valid", "imu_chassis/feedback_stamp_hi", "imu_chassis/feedback_stamp_lo",
+		"ft_wrist/force.z", "ft_wrist/feedback_valid", "ft_wrist/feedback_stamp_hi", "ft_wrist/feedback_stamp_lo"};
+	assert(obs.size() == 42 + tail.size());
 	std::size_t index = 0;
 	for (const auto & joint : info.joints)
-		for (const auto * name : {"position", "velocity", "effort", "feedback_valid", "feedback_stamp"})
+		for (const auto * name : {"position", "velocity", "effort", "feedback_valid", "feedback_stamp_hi", "feedback_stamp_lo"})
 			assert(obs[index++].get_name() == joint.name + "/" + name);
 	for (const auto & name : tail) assert(obs[index++].get_name() == name);
 	auto read = [&] {
 		assert(robot.read(rclcpp::Time(0), rclcpp::Duration::from_seconds(.002)) == return_type::OK);
 	};
-	read();  // Consume the only joint update before any sensor frames arrive.
-	for (std::size_t i = 36; i < obs.size(); ++i) assert(obs[i].get_value() == 0);
+	read();
+	std::uint64_t ns{};
+	assert(unistackbot_common::decodeUint64(obs[4].get_value(), obs[5].get_value(), ns) && ns == 18014398509481985ULL);
+	assert(obs[43].get_value() == 0 && obs[44].get_value() == 1 && obs[45].get_value() == 2);
+	for (std::size_t i = 46; i < obs.size(); ++i) assert(obs[i].get_value() == 0);
 	g_cap->sensor_feed = {{{1,2,3,4}, true, 1000000000}, {{5}, true, 2000000000}};
 	g_cap->sensor_pending = true;
 	read();
-	const double expected[] = {1,2,3,4,1,1,5,1,2};
-	for (std::size_t i = 0; i < 9; ++i) assert(obs[36+i].get_value() == expected[i]);
+	const double expected[] = {1,2,3,4,1,0,1000000000,5,1,0,2000000000};
+	for (std::size_t i = 0; i < 11; ++i) assert(obs[46+i].get_value() == expected[i]);
 	g_cap->sensor_feed = {{{9,9,9,9}, false, 4000000000}, {{6}, true, 4000000000}};
 	g_cap->sensor_pending = true;
 	read();
 	read();  // no new frame
-	assert(obs[40].get_value() == 0 && obs[41].get_value() == 1);
-	for (std::size_t i = 0; i < 4; ++i) assert(obs[36+i].get_value() == expected[i]);
-	assert(obs[42].get_value() == 6 && obs[43].get_value() == 1 && obs[44].get_value() == 4);
+	assert(obs[50].get_value() == 0 && obs[52].get_value() == 1000000000);
+	for (std::size_t i = 0; i < 4; ++i) assert(obs[46+i].get_value() == expected[i]);
+	assert(obs[53].get_value() == 6 && obs[54].get_value() == 1 && obs[56].get_value() == 4000000000);
 	g_cap->sensor_feed[0].valid = true;
 	g_cap->sensor_pending = true;
 	read();
@@ -301,16 +308,16 @@ void checkSensors()
 	std::this_thread::sleep_for(std::chrono::milliseconds(65));
 	read();
 	assert(obs[3].get_value() == 0 && obs[4].get_value() == stamp && obs[0].get_value() == .40);
-	assert(obs[35].get_value() == static_cast<double>(unistackbot_statemachine::NeutralState::kUnknown));
+	assert(obs[42].get_value() == static_cast<double>(unistackbot_statemachine::NeutralState::kUnknown));
 	g_cap->bus_state = unistackbot_statemachine::NeutralState::kFault;
 	read();
-	assert(obs[35].get_value() == static_cast<double>(unistackbot_statemachine::NeutralState::kFault));
-	assert(obs[40].get_value() == 0 && obs[43].get_value() == 0 && obs[41].get_value() == 4);
+	assert(obs[42].get_value() == static_cast<double>(unistackbot_statemachine::NeutralState::kFault));
+	assert(obs[50].get_value() == 0 && obs[54].get_value() == 0 && obs[52].get_value() == 4000000000);
 	g_cap->sensor_pending = true;
 	read();
-	assert(obs[36].get_value() == 9 && obs[40].get_value() == 1 && obs[41].get_value() == 4);
+	assert(obs[46].get_value() == 9 && obs[50].get_value() == 1 && obs[52].get_value() == 4000000000);
 	assert(robot.on_configure(state) == CallbackReturn::SUCCESS);
-	for (std::size_t i = 36; i < obs.size(); ++i) assert(obs[i].get_value() == 0);
+	for (std::size_t i = 46; i < obs.size(); ++i) assert(obs[i].get_value() == 0);
 	std::cout << "PASS sensor order, independent IMU/FT frames, stale retention, recovery and reset\n";
 }
 

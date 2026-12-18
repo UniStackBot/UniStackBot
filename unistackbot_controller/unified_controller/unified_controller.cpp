@@ -1,3 +1,4 @@
+#include "time_codec/stamp_codec.hpp"
 #include "unified_controller/unified_controller.hpp"
 
 #include "runtime/plugin_loader.hpp"
@@ -182,6 +183,7 @@ controller_interface::CallbackReturn UnifiedController::on_init()
 	}
 	get_str("health_source_mode", health_mode_, "strict");
 	strict_health_ = health_mode_ == "strict";
+	simulation_clock_ = !strict_health_ && node->get_parameter("use_sim_time").as_bool();
 	obs_interfaces_ = get_vec("observation_bindings.interface");
 	if (obs_interfaces_.empty()) obs_interfaces_.resize(obs_res_.size());
 	if (resources.empty() || channels.size() != resources.size() ||
@@ -245,7 +247,8 @@ controller_interface::InterfaceConfiguration UnifiedController::state_interface_
 		add(obs_res_[i] + "/" + obs_interfaces_[i]);
 		if (strict_health_) {
 			add(obs_res_[i] + "/feedback_valid");
-			add(obs_res_[i] + "/feedback_stamp");
+			add(obs_res_[i] + "/feedback_stamp_hi");
+			add(obs_res_[i] + "/feedback_stamp_lo");
 		}
 	}
 	for (std::size_t i = 0; i < joints_.size(); ++i) {
@@ -253,7 +256,8 @@ controller_interface::InterfaceConfiguration UnifiedController::state_interface_
 		add(joints_[i] + "/position");
 		if (strict_health_) {
 			add(joints_[i] + "/feedback_valid");
-			add(joints_[i] + "/feedback_stamp");
+			add(joints_[i] + "/feedback_stamp_hi");
+			add(joints_[i] + "/feedback_stamp_lo");
 		}
 	}
 	return conf;
@@ -785,7 +789,7 @@ bool UnifiedController::buildAlgorithmCommand(const Command & msg, AlgorithmComm
 	return true;
 }
 
-bool UnifiedController::buildObservationView(ObservationView & view)
+bool UnifiedController::buildObservationView(ObservationView & view, std::int64_t sim_ns)
 {
 	auto & fields = runtime_->observationSlot().fields;
 	view = {};
@@ -794,8 +798,9 @@ bool UnifiedController::buildObservationView(ObservationView & view)
 	view.anchor_valid = true;
 	auto & telemetry = telemetry_ch_.writeSlot();
 	std::uint64_t min_stamp = UINT64_MAX, max_stamp = 0;
-	const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
-		std::chrono::steady_clock::now().time_since_epoch()).count();
+	using unistackbot_algorithm::ClockDomain;
+	view.clock_domain = simulation_clock_ ? ClockDomain::kSimulation : ClockDomain::kMonotonic;
+	const auto now = simulation_clock_ ? static_cast<std::uint64_t>(std::max<std::int64_t>(0, sim_ns)) : monotonicNs();
 	for (std::size_t i = 0; i < fields.size(); ++i) {
 		auto & f = fields[i];
 		f.value = state_refs_[obs_row_state_idx_[i]].get().get_value();
@@ -803,12 +808,15 @@ bool UnifiedController::buildObservationView(ObservationView & view)
 		f.valid = std::isfinite(f.value);
 		f.stamp_ns = now;
 		if (strict_health_) {
-			const double stamp = state_refs_[obs_row_stamp_idx_[i]].get().get_value() * 1e9;
-			const bool stamp_ok = stamp >= 0 && stamp < 0x1p64;
+			f.stamp_ns = 0;
+			const bool stamp_ok = unistackbot_common::decodeUint64(
+				state_refs_[obs_row_stamp_idx_[i]].get().get_value(),
+				state_refs_[obs_row_low_idx_[i]].get().get_value(), f.stamp_ns);
 			const double health = state_refs_[obs_row_valid_idx_[i]].get().get_value();
 			f.valid = f.valid && stamp_ok && std::isfinite(health) && health > 0.5;
-			f.stamp_ns = stamp_ok ? static_cast<std::uint64_t>(stamp) : 0;
 		}
+		f.receive_stamp = {f.stamp_ns, view.clock_domain, f.valid};
+		f.sample_stamp = {0, ClockDomain::kDevice, false};
 		if (flight_) {
 			flight_obs_[i] = f.value;
 			flight_valid_[i] = f.valid;
@@ -824,7 +832,7 @@ bool UnifiedController::buildObservationView(ObservationView & view)
 		telemetry.stamps_ns[i] = f.stamp_ns;
 	}
 	view.freshest_sample_id = max_stamp;
-	view.max_source_skew_ns = max_stamp ? static_cast<std::int64_t>(max_stamp - min_stamp) : 0;
+	view.max_source_skew_ns = max_stamp ? static_cast<std::int64_t>(std::min<std::uint64_t>(INT64_MAX, max_stamp - min_stamp)) : 0;
 	return true;
 }
 
@@ -856,19 +864,22 @@ controller_interface::CallbackReturn UnifiedController::on_activate(const rclcpp
 	// 绑定行 → 状态接口索引映射 (fields[i] 按绑定行序取值; 行名 = 资源/kind)
 	// strict 模式要求每一行均有健康接口。
 	obs_row_valid_idx_.assign(obs_res_.size(), -1);
+	obs_row_low_idx_.assign(obs_res_.size(), -1);
 	obs_row_stamp_idx_.assign(obs_res_.size(), -1);
 	obs_row_state_idx_.assign(obs_res_.size(), -1);
 	for (std::size_t i = 0; i < obs_res_.size(); ++i)
 	{
-		// [RC-02] 健康行映射 (feedback_valid/feedback_stamp; 不存在 = -1)
+		// [RC-02] 健康行映射 (feedback_valid/feedback_stamp_hi/lo; 不存在 = -1)
 		const std::string want_v = obs_res_[i] + "/feedback_valid";
-		const std::string want_t = obs_res_[i] + "/feedback_stamp";
+		const std::string want_t = obs_res_[i] + "/feedback_stamp_hi";
+		const std::string want_lo = obs_res_[i] + "/feedback_stamp_lo";
 		for (std::size_t k = 0; k < state_ref_names_.size(); ++k)
 		{
 			if (obs_row_valid_idx_[i] < 0 && state_ref_names_[k] == want_v)
 			{
 				obs_row_valid_idx_[i] = static_cast<long>(k);
 			}
+			if (state_ref_names_[k] == want_lo) obs_row_low_idx_[i] = static_cast<long>(k);
 			if (obs_row_stamp_idx_[i] < 0 && state_ref_names_[k] == want_t)
 			{
 				obs_row_stamp_idx_[i] = static_cast<long>(k);
@@ -884,7 +895,7 @@ controller_interface::CallbackReturn UnifiedController::on_activate(const rclcpp
 			}
 		}
 		if (obs_row_state_idx_[i] < 0 || (strict_health_ &&
-			(obs_row_valid_idx_[i] < 0 || obs_row_stamp_idx_[i] < 0))) return controller_interface::CallbackReturn::ERROR;
+			(obs_row_valid_idx_[i] < 0 || obs_row_stamp_idx_[i] < 0 || obs_row_low_idx_[i] < 0))) return controller_interface::CallbackReturn::ERROR;
 	}
 	loan_indices_.clear();
 	for (std::size_t i = 0; i < cmd_iface_names_.size(); ++i) {
@@ -904,6 +915,7 @@ controller_interface::CallbackReturn UnifiedController::on_activate(const rclcpp
 	estop_hold_refs_.resize(last_refs_.size());
 	position_indices_.assign(joints_.size(), -1);
 	health_indices_.assign(joints_.size(), -1);
+	low_indices_.assign(joints_.size(), -1);
 	stamp_indices_.assign(joints_.size(), -1);
 	for (std::size_t j = 0; j < joints_.size(); ++j) {
 		if (routes_[j][0] < 0) continue;
@@ -912,17 +924,19 @@ controller_interface::CallbackReturn UnifiedController::on_activate(const rclcpp
 		position_indices_[j] = pos - state_ref_names_.begin();
 		if (!strict_health_) continue;
 		auto health = std::find(state_ref_names_.begin(), state_ref_names_.end(), joints_[j] + "/feedback_valid");
-		auto stamp = std::find(state_ref_names_.begin(), state_ref_names_.end(), joints_[j] + "/feedback_stamp");
-		if (health == state_ref_names_.end() || stamp == state_ref_names_.end())
+		auto stamp = std::find(state_ref_names_.begin(), state_ref_names_.end(), joints_[j] + "/feedback_stamp_hi");
+		auto low = std::find(state_ref_names_.begin(), state_ref_names_.end(), joints_[j] + "/feedback_stamp_lo");
+		if (health == state_ref_names_.end() || stamp == state_ref_names_.end() || low == state_ref_names_.end())
 			return controller_interface::CallbackReturn::ERROR;
 		health_indices_[j] = health - state_ref_names_.begin();
+		low_indices_[j] = low - state_ref_names_.begin();
 		stamp_indices_[j] = stamp - state_ref_names_.begin();
 	}
 	captured_generation_ = 0;
 	refs_valid_ = true;
 	// 锚定观测 → runtime activate
 	ObservationView anchor;
-	if (!buildObservationView(anchor))
+	if (!buildObservationView(anchor, simulation_clock_ ? get_node()->now().nanoseconds() : 0))
 	{
 		RCLCPP_ERROR(get_node()->get_logger(), "unified_controller: 锚定观测装配失败");
 		return controller_interface::CallbackReturn::ERROR;
@@ -999,8 +1013,10 @@ void UnifiedController::captureStop(std::uint64_t generation)
 			bool valid = true;
 			if (health >= 0) {
 				const double flag = state_refs_[health].get().get_value();
-				const double stamp = state_refs_[stamp_indices_[j]].get().get_value() * 1e9;
-				valid = std::isfinite(flag) && flag > .5 && stamp >= 0 && stamp < 0x1p64;
+				std::uint64_t stamp{};
+				valid = std::isfinite(flag) && flag > .5 && unistackbot_common::decodeUint64(
+					state_refs_[stamp_indices_[j]].get().get_value(),
+					state_refs_[low_indices_[j]].get().get_value(), stamp);
 			}
 			estop_hold_refs_[slot] = valid && std::isfinite(pos) ? pos : last_refs_[slot];
 		}
@@ -1041,7 +1057,7 @@ void UnifiedController::recordFlight(std::uint64_t start, std::uint64_t generati
 	flight_->record(frame, flight_obs_.data(), flight_valid_.data(), last_refs_.data());
 }
 
-controller_interface::return_type UnifiedController::update(const rclcpp::Time &,
+controller_interface::return_type UnifiedController::update(const rclcpp::Time & time,
 	const rclcpp::Duration &)
 {
 	if (runtime_ == nullptr || !runtime_->activated())
@@ -1051,7 +1067,7 @@ controller_interface::return_type UnifiedController::update(const rclcpp::Time &
 	}
 	const auto start = flight_ ? monotonicNs() : 0;
 	auto & view = runtime_->observationSlot().meta;
-	const bool observed = buildObservationView(view);
+	const bool observed = buildObservationView(view, time.nanoseconds());
 	last_anchor_valid_.store(observed && view.anchor_valid);
 	OutputTiming timing{};
 	bool adopted = false;

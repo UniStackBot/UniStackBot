@@ -39,7 +39,8 @@ public:
 			out[i].fb.tau = 0.0;
 			out[i].state = unistackbot_statemachine::NeutralState::kEnabled;
 			out[i].valid = true;
-			out[i].stamp_ns = 12345ULL;
+			out[i].stamp_ns = 18014398509481985ULL;
+			out[i].sequence = 0x100000002ULL;
 		}
 		feed_once_ = false;
 		return true;

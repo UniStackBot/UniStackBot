@@ -2,6 +2,8 @@
 #include <yaml-cpp/yaml.h>
 #include "servo.hpp"
 
+static_assert(unistackbot_algorithm::kAlgorithmAbiVersion == 6);
+
 namespace example {
 using namespace unistackbot_algorithm;
 

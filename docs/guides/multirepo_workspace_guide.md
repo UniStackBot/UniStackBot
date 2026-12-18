@@ -4,7 +4,7 @@
 
 | 编号 | 仓库 | 内容 | 必需上游 |
 |---|---|---|---|
-| 1 | unistackbot_common | common 实时组件与 contract ABI v5，纯 CMake | 无 |
+| 1 | unistackbot_common | common 实时组件与 contract ABI v6，纯 CMake | 无 |
 | 2 | unistackbot_interfaces | unistackbot_interface 消息、服务及共享类型 | 1 |
 | 3 | unistackbot_hardware | bus、protocol、statemachine、serial、canfd、udp_board | 1 |
 | 4 | unistackbot_robots | description 和 moveit_config | 无 |
@@ -57,3 +57,7 @@ bash src/UniStackBot/test/run_all.sh
 机器人仓安装 ament 资源 `unistackbot_robots`，硬件仓通过纯 CMake 安装 `share/unistackbot_bus/config/robots/<robot>/<profile>.yaml`，统一维护总线、RobotSystem 参数与软限位，算法包安装私有预设，主仓 bringup 负责运行预设。加载安装环境后用 `ros2 run unistackbot_bringup dump_robot_config.py --robot xarm7_dual --mode split` 查看 loaded_files，各前缀应指向本次构建。新增产品和逐字段说明见[跨仓配置手册](controller_config_guide.md)。
 
 硬件仓的 [C++ 加载器](https://github.com/UniStackBot/unistackbot_hardware/blob/unistackbot_22.04/bus/include/unistackbot_bus/hardware_config.hpp) 与 bringup 共用 hardware/2。独立应用链接 unistackbot_bus 和对应驱动，构建环境需要 yaml-cpp。设备映射与优先级见[配置手册](controller_config_guide.md)。
+
+## ABI v6 联合升级
+
+先重建 common 和 contract，再重建硬件、主框架和仓外插件，清理旧前缀的插件搜索路径。检查运行时 ABI 常量为 6。strict 配置在关节与传感器上声明 feedback_valid、feedback_stamp_hi 和 feedback_stamp_lo。总线时限由硬件预设的 command_timeout_s 控制。详见[时间与实时性契约](../architecture/timing_and_time_contract.md)。

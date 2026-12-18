@@ -18,6 +18,7 @@
  *   命令通道按逻辑关节声明序导出，存储与写入按物理节点序。
  *   disabled_policy 选择 stop 或 hold_position，未指定时采用装配器策略。
  */
+#include "time_codec/stamp_codec.hpp"
 #include <memory>
 #include <string>
 #include <vector>
@@ -62,10 +63,13 @@ private:
 	std::vector<unistackbot_bus::RawSensorSpec> sensors_;
 	std::vector<unistackbot_bus::SensorSnapshot> sensor_snap_;
 	std::vector<std::vector<double>> sensor_values_;
-	std::vector<double> sensor_valid_, sensor_stamp_;
+	std::vector<double> sensor_valid_;
+	std::vector<unistackbot_common::SplitUint64> sensor_stamp_;
 	std::string bus_name_;
 	bool export_bus_state_{false};
-	double bus_state_value_{0.0};
+	double bus_state_value_{0.0}, bus_clock_domain_{0.0};  // ClockDomain::kMonotonic
+	std::uint64_t bus_sequence_{0};
+	unistackbot_common::SplitUint64 bus_seq_;
 	double wait_ready_s_{0.0};   // >0: on_activate 等总线 state() 离开 kUnknown + 发使能意图; 0=不等
 	std::vector<unistackbot_protocol::NodeCommand> cmd_tx_;
 	std::vector<double> cmd_pos_, cmd_vel_, cmd_eff_;
@@ -78,7 +82,7 @@ private:
 	std::vector<double> valid_;
 	std::vector<std::uint64_t> last_valid_ns_, sensor_last_valid_ns_;
 	std::uint64_t feedback_timeout_ns_ = 0;
-	std::vector<double> stamp_;   // 源时间 (单调秒, double 载体)   // D2: 反馈有效伴生量 (1/0; 失鲜撤销旧值冒充)
+	std::vector<unistackbot_common::SplitUint64> stamp_;
 	std::vector<std::string> joint_names_;
 	std::vector<std::string> logical_names_;
 	std::vector<std::size_t> logical_phys_;

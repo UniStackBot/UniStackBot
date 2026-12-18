@@ -1,6 +1,7 @@
 #ifndef UNISTACKBOT_SIM_CONTROL__SIM_CONTROL_HARDWARE_HPP_
 #define UNISTACKBOT_SIM_CONTROL__SIM_CONTROL_HARDWARE_HPP_
 
+#include "time_codec/stamp_codec.hpp"
 #include "unistackbot_sim_control/srv/set_feedback_valid.hpp"
 #include <atomic>
 #include <cstdint>
@@ -93,9 +94,10 @@ private:
 	std::vector<double> state_velocity_;
 	std::vector<double> state_effort_;
 	std::vector<double> cmd_velocity_, cmd_effort_, target_, anchor_;
-	std::vector<double> feedback_valid_, feedback_stamp_, observed_position_, observed_velocity_, observed_effort_;
+	std::vector<double> feedback_valid_, observed_position_, observed_velocity_, observed_effort_;
 	std::vector<bool> fresh_;
-	struct Sample { double position{}, velocity{}, effort{}, stamp{}; };
+	std::vector<unistackbot_common::SplitUint64> feedback_stamp_;
+	struct Sample { double position{}, velocity{}, effort{}; std::uint64_t stamp{}; };
 	struct Delay {
 		std::vector<std::vector<Sample>> slots;
 		std::size_t cursor = 0;

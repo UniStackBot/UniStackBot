@@ -40,6 +40,12 @@ public:
 	ActivateResult activate(const ObservationView & obs) override {
 		ActivateResult result{};
 		stopping_ = false;
+		for (std::size_t i = 0; i < obs.fields.count; ++i) {
+			const auto & f = obs.fields[i];
+			if (f.receive_stamp.ns != f.stamp_ns || f.receive_stamp.domain != obs.clock_domain ||
+				f.receive_stamp.valid != f.valid || f.sample_stamp.valid || f.sample_stamp.ns)
+				result.code = Status::kInvalid;
+		}
 		if (!obs.anchor_valid || (!mixed_ && (obs.fields[1].value != 7 || !obs.fields[1].stamp_ns)))
 			result.code = Status::kInvalid;
 		return result;
@@ -68,8 +74,8 @@ public:
 		}
 		if (in.observation.anchor_valid) {
 			if (!in.observation.freshest_sample_id) return StepResult::kFault;
-			if (!mixed_ && in.observation.fields[0].stamp_ns == 1500000000 &&
-				(in.observation.freshest_sample_id != 1750000000 ||
+			if (!mixed_ && in.observation.fields[0].stamp_ns == 18014398509481985ULL &&
+				(in.observation.freshest_sample_id != 18014398759481985ULL ||
 				in.observation.max_source_skew_ns != 250000000)) return StepResult::kFault;
 		}
 		out.reference_sequence = in.observation.snapshot_id;

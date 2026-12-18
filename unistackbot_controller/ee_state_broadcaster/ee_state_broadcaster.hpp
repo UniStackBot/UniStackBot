@@ -59,7 +59,6 @@ private:
 	UrdfFk::Scratch fk_scratch_;
 
 	// 接口序 -> 链序映射 (接口声明序 != FK 链序, 按名映射 —— 与 CM 同款)
-	std::vector<std::size_t> chain_from_iface_;
 
 	// RT 发布 (trylock, 50Hz 时间节流)
 	std::shared_ptr<realtime_tools::RealtimePublisher<geometry_msgs::msg::PoseStamped>> pub_;
@@ -68,8 +67,10 @@ private:
 	// D2-R6: 按名映射 (激活期定址) + 源时间缓存 (update 提交)
 	std::vector<std::size_t> pos_idx_;    // FK 链序 → state_interfaces_ 下标
 	std::vector<std::size_t> valid_idx_;  // 同上 (feedback_valid)
-	std::vector<std::size_t> stamp_idx_;  // 同上 (feedback_stamp)
-	std::vector<double> last_stamp_;      // 源时间缓存 (成功发布后提交; 全部未变→不发新 FK)
+	std::vector<std::size_t> stamp_idx_, low_idx_;  // 同上 (feedback_stamp_hi/lo)
+	std::vector<double> positions_;
+	bool published_{false};
+	std::vector<std::uint64_t> stamps_, last_stamp_;      // 源时间缓存 (成功发布后提交; 全部未变→不发新 FK)
 };
 
 }  // namespace unistackbot_controller

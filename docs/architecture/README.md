@@ -1,6 +1,6 @@
 # 框架架构
 
-核心五仓的 20 个包提供统一入口 robot.launch.py、UnifiedController 与 ABI v5 算法运行时。加入 [算法仓](https://github.com/UniStackBot/unistackbot_algorithms) 后共 22 包。
+核心五仓的 20 个包提供统一入口 robot.launch.py、UnifiedController 与 ABI v6 算法运行时。加入 [算法仓](https://github.com/UniStackBot/unistackbot_algorithms) 后共 22 包。
 
 - [接口规范](interfaces/README.md) 用于核对当前 ROS 消息、配置与运行期行为。
 - [设计说明](design/README.md) 说明资源归属、控制周期与仿真后端。

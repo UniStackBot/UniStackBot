@@ -8,7 +8,7 @@ G1 使用 `robot:=g1 backend:=mujoco` 验证悬吊台架，默认全身合一。
 
 | backend | 硬件层 | 宿主如何取得反馈健康度 |
 |---|---|---|
-| mock | SimControlHardware | strict，逐资源读取 feedback_valid、feedback_stamp |
+| mock | SimControlHardware | strict，逐资源读取 feedback_valid、feedback_stamp_hi、feedback_stamp_lo |
 | mujoco | MuJoCo 动力学插件 | derived_from_host_clock，根据观测是否有限和宿主单调时钟派生 |
 | gz | Gazebo Sim 插件 | derived_from_host_clock |
 | real | RobotSystem | strict，读取真实反馈的有效位和源时间 |
@@ -106,7 +106,8 @@ ros2 run unistackbot_tool record_verify.sh reach --robot piper --chain mock --du
   <state_interface name="velocity"/>
   <state_interface name="effort"/>
   <state_interface name="feedback_valid"/>
-  <state_interface name="feedback_stamp"/>
+  <state_interface name="feedback_stamp_hi"/>
+  <state_interface name="feedback_stamp_lo"/>
   <param name="kp">12</param>
   <param name="kd">0.5</param>
   <param name="disabled_policy">hold_position</param>
@@ -146,7 +147,7 @@ observation_bindings:
   interface: [angular_velocity.x, angular_velocity.z]
 ```
 
-`RobotSystem` 自动导出每个传感器的 `feedback_valid` 和 `feedback_stamp`，可直接使用 `health_source_mode: strict`。主站从 `MasterConfig.sensors` 读取顺序与参数，在 `take_sensors()` 中就地填充预分配的快照。没有更新时返回 false，检测到失鲜时必须发布 valid=false 的新帧。默认实现不产生数据，接入实物仍需相应主站实现采集。
+`RobotSystem` 自动导出每个传感器的 `feedback_valid` 和 `feedback_stamp_hi`、`feedback_stamp_lo`，可直接使用 `health_source_mode: strict`。主站从 `MasterConfig.sensors` 读取顺序与参数，在 `take_sensors()` 中就地填充预分配的快照。没有更新时返回 false，检测到失鲜时必须发布 valid=false 的新帧。默认实现不产生数据，接入实物仍需相应主站实现采集。
 
 ## 用本机 UDP 环回检查 real 后端
 

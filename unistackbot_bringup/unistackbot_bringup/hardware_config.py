@@ -52,7 +52,7 @@ def nonnegative(value, field):
 
 def bus_parameters(name, bus):
     fields(bus, UDP_FIELDS | {'backend', 'endpoint', 'protocol', 'statemachine', 'rate_hz',
-                              'wait_ready_s', 'baudrate', 'stale_cycles', 'export_bus_state', 'scheduling'}, name)
+                              'wait_ready_s', 'baudrate', 'stale_cycles', 'timing_mode', 'command_timeout_s', 'export_bus_state', 'scheduling'}, name)
     backend = string(bus.get('backend'), 'backend', ('serial', 'udp', 'canfd'))
     if backend != 'udp' and UDP_FIELDS.intersection(bus):
         raise ValueError(f'{name}: UDP-only parameters')
@@ -70,6 +70,11 @@ def bus_parameters(name, bus):
                   wait_ready_s=nonnegative(bus.get('wait_ready_s', 3), 'wait_ready_s'),
                   export_bus_state=flag(bus.get('export_bus_state', False), 'export_bus_state'),
                   allow_legacy_motion_params=True)
+    if 'timing_mode' in bus:
+        params['timing_mode'] = string(bus['timing_mode'], 'timing_mode',
+                                       ('detached', 'time_grid', 'phase_lock', 'hardware_paced'))
+    if 'command_timeout_s' in bus:
+        params['command_timeout_s'] = number(bus['command_timeout_s'], 'command_timeout_s', positive=True)
     for key in ('protocol', 'statemachine', 'board_layout_file'):
         if key in bus:
             params[key] = string(bus[key], key)
@@ -224,7 +229,7 @@ def generate_systems(root, buses, spec, limits):
             override = spec.get('resource_overrides', {}).get(resource, {})
             channel = override.get('channel', defaults.get('channel', 'position'))
             ET.SubElement(joint, 'command_interface', name=string(channel, 'channel', ('position', 'velocity', 'effort')))
-            for state in ('position', 'velocity', 'effort', 'feedback_valid', 'feedback_stamp'):
+            for state in ('position', 'velocity', 'effort', 'feedback_valid', 'feedback_stamp_hi', 'feedback_stamp_lo'):
                 ET.SubElement(joint, 'state_interface', name=state)
             for k, v in settings.items():
                 set_param(joint, k, v)

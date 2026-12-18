@@ -15,7 +15,7 @@ using controller_interface::return_type;
 using namespace hardware_interface;
 using Names = std::vector<std::string>;
 
-void exercise(const std::string & mode, bool provide_health = false)
+void exercise(const std::string & mode, bool provide_health = false, int corrupt = 0)
 {
 	std::array<double, 3> commands{};
 	double position = .25, imu = 7;
@@ -25,9 +25,10 @@ void exercise(const std::string & mode, bool provide_health = false)
 	StateInterface roll("imu", "angular_velocity.x", &imu);
 	StateInterface spin("imu", "angular_velocity.z", &imu);
 	StateInterface angle("axis", "position", &position);
-	double valid = 1, stamp = 1.5, newer = 1.75;
+	double valid = 1, high = 4194304., stamp = 1., newer = 250000001.;
 	StateInterface axis_valid("axis", "feedback_valid", &valid), imu_valid("imu", "feedback_valid", &valid);
-	StateInterface axis_stamp("axis", "feedback_stamp", &stamp), imu_stamp("imu", "feedback_stamp", &newer);
+	StateInterface axis_hi("axis", "feedback_stamp_hi", &high), imu_hi("imu", "feedback_stamp_hi", &high);
+	StateInterface axis_stamp("axis", "feedback_stamp_lo", &stamp), imu_stamp("imu", "feedback_stamp_lo", &newer);
 	unistackbot_controller::UnifiedController host;
 	rclcpp::NodeOptions options;
 	options.automatically_declare_parameters_from_overrides(true);
@@ -56,14 +57,14 @@ void exercise(const std::string & mode, bool provide_health = false)
 	inputs.emplace_back(roll);
 	inputs.emplace_back(angle);
 	if (provide_health)
-		for (auto * handle : {&axis_stamp, &imu_valid, &axis_valid, &imu_stamp}) inputs.emplace_back(*handle);
+		for (auto * handle : {&axis_hi, &imu_hi, &axis_stamp, &imu_valid, &axis_valid, &imu_stamp}) inputs.emplace_back(*handle);
 	host.assign_interfaces(std::move(outputs), std::move(inputs));
 	const auto activated = host.on_activate(state);
 	if (mode == "strict" && !provide_health) {
-		assert(states.size() == 7 && activated == CallbackReturn::ERROR);
+		assert(states.size() == 9 && activated == CallbackReturn::ERROR);
 		return;
 	}
-	assert(states.size() == (provide_health ? 7u : 3u) && activated == CallbackReturn::SUCCESS);
+	assert(states.size() == (provide_health ? 9u : 3u) && activated == CallbackReturn::SUCCESS);
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
 	auto update = [&] {
 		assert(std::chrono::steady_clock::now() < deadline);
@@ -83,6 +84,7 @@ void exercise(const std::string & mode, bool provide_health = false)
 			assert(msg->reference_sequence > 0);
 			if (provide_health) {
 				const auto & stamps = msg->observation_stamps_ns;
+				if (!samples) assert(stamps[0] == 18014398509481985ULL);
 				assert(stamps[1] == stamps[2] && stamps[1] == stamps[0] + 250000000);
 			}
 			++samples;
@@ -98,15 +100,18 @@ void exercise(const std::string & mode, bool provide_health = false)
 		std::atomic<bool> done{false};
 		std::thread writer([&] {
 			while (!done.load()) {
-				stamp += .125;
-				newer += .125;
+				stamp += 1;
+				newer += 1;
 				assert(update() == return_type::OK);
 			}
 		});
 		while (samples < 41) executor.spin_some();
 		done.store(true);
 		writer.join();
-		valid = 0;
+		if (corrupt == 1) high = -1;
+		else if (corrupt == 2) newer = .25;
+		else if (corrupt == 3) newer = std::numeric_limits<double>::quiet_NaN();
+		else valid = 0;
 	}
 	else imu = std::numeric_limits<double>::quiet_NaN();
 	while (update() == return_type::OK) {}
@@ -431,7 +436,7 @@ int main(int argc, char ** argv)
 	checkPolicyAndRate(50, {"hold_position"}, false);
 	checkPolicyAndRate(50, {"hold_position","zero_velocity","zero_effort","disable"}, false);
 	for (auto mode : {"unknown", "strict", "derived_from_host_clock"}) exercise(mode);
-	exercise("strict", true);
+	for (int i = 0; i <= 3; ++i) exercise("strict", true, i);
 	rclcpp::shutdown();
 	std::puts("PASS UnifiedController dlopen, shuffled pos/vel/eff loans, IMU, strict/derived health and invalid-channel rejection");
 }

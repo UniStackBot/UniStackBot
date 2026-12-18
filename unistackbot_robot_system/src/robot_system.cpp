@@ -102,7 +102,7 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 		RawSensorSpec spec{sensor.name, {}, sensor.parameters};
 		for (const auto & iface : sensor.state_interfaces) {
 			const auto & name = iface.name;
-			if (name == "feedback_valid" || name == "feedback_stamp") continue;
+			if (name == "feedback_valid" || name == "feedback_stamp_hi" || name == "feedback_stamp_lo") continue;
 			auto & channels = spec.state_interfaces;
 			if (name.empty() || std::find(channels.begin(), channels.end(), name) != channels.end() ||
 				(export_bus_state_ && sensor.name == bus && name == "bus_state")) {
@@ -289,14 +289,14 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 	sensor_snap_.assign(sensors_.size(), SensorSnapshot{});
 	sensor_values_.resize(sensors_.size());
 	sensor_valid_.assign(sensors_.size(), 0.0);
-	sensor_stamp_.assign(sensors_.size(), 0.0);
+	sensor_stamp_.assign(sensors_.size(), {});
 	for (std::size_t k = 0; k < sensors_.size(); ++k) {
 		const auto width = sensors_[k].state_interfaces.size();
 		sensor_snap_[k].values.assign(width, 0.0);
 		sensor_values_[k].assign(width, 0.0);
 	}
 	valid_.assign(n, 0.0);
-	stamp_.assign(n, 0.0);
+	stamp_.assign(n, {});
 	master_ = unistackbot_bus::createMaster(bus);
 	if (!master_)
 	{
@@ -332,13 +332,16 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 hardware_interface::CallbackReturn RobotSystem::on_configure(const rclcpp_lifecycle::State &)
 {
 	bus_state_value_ = 0.0;
+	bus_sequence_ = 0;
+	bus_seq_ = {};
 	std::fill(last_valid_ns_.begin(), last_valid_ns_.end(), 0);
 	std::fill(sensor_last_valid_ns_.begin(), sensor_last_valid_ns_.end(), 0);
 	for (auto & row : sensor_values_) std::fill(row.begin(), row.end(), 0.0);
 	std::fill(sensor_valid_.begin(), sensor_valid_.end(), 0.0);
-	std::fill(sensor_stamp_.begin(), sensor_stamp_.end(), 0.0);
+	std::fill(sensor_stamp_.begin(), sensor_stamp_.end(), unistackbot_common::SplitUint64{});
+	std::fill(stamp_.begin(), stamp_.end(), unistackbot_common::SplitUint64{});
 	// A批 R1: 重新 configure 清旧锚点/播种授权——首份有效快照重新播种前不发任何目标
-	for (auto * values : {&cmd_pos_, &cmd_vel_, &cmd_eff_, &state_pos_, &state_vel_, &state_eff_, &valid_, &stamp_})
+	for (auto * values : {&cmd_pos_, &cmd_vel_, &cmd_eff_, &state_pos_, &state_vel_, &state_eff_, &valid_})
 		std::fill(values->begin(), values->end(), 0.0);
 	std::fill(anchor_ok_.begin(), anchor_ok_.end(), false);
 	std::fill(seeded_.begin(), seeded_.end(), false);
@@ -421,15 +424,22 @@ std::vector<hardware_interface::StateInterface> RobotSystem::export_state_interf
 		// D2 反馈健康接缝: valid 伴生状态接口 (1=最新合格反馈, 0=失鲜/未发布;
 		// 数值旧值保留不冒充; JSB/EEB 消费为后续批)
 		interfaces.emplace_back(logical_names_[i], "feedback_valid", &valid_[p]);
-		interfaces.emplace_back(logical_names_[i], "feedback_stamp", &stamp_[p]);
+		interfaces.emplace_back(logical_names_[i], "feedback_stamp_hi", &stamp_[p].hi);
+		interfaces.emplace_back(logical_names_[i], "feedback_stamp_lo", &stamp_[p].lo);
 	}
-	if (export_bus_state_) interfaces.emplace_back(bus_name_, "bus_state", &bus_state_value_);
+	if (export_bus_state_) {
+		interfaces.emplace_back(bus_name_, "bus_state", &bus_state_value_);
+		interfaces.emplace_back(bus_name_, "bus_clock_domain", &bus_clock_domain_);
+		interfaces.emplace_back(bus_name_, "bus_feedback_seq_hi", &bus_seq_.hi);
+		interfaces.emplace_back(bus_name_, "bus_feedback_seq_lo", &bus_seq_.lo);
+	}
 	for (std::size_t k = 0; k < sensors_.size(); ++k) {
 		const auto & sensor = sensors_[k];
 		for (std::size_t m = 0; m < sensor.state_interfaces.size(); ++m)
 			interfaces.emplace_back(sensor.name, sensor.state_interfaces[m], &sensor_values_[k][m]);
 		interfaces.emplace_back(sensor.name, "feedback_valid", &sensor_valid_[k]);
-		interfaces.emplace_back(sensor.name, "feedback_stamp", &sensor_stamp_[k]);
+		interfaces.emplace_back(sensor.name, "feedback_stamp_hi", &sensor_stamp_[k].hi);
+		interfaces.emplace_back(sensor.name, "feedback_stamp_lo", &sensor_stamp_[k].lo);
 	}
 	return interfaces;
 }
@@ -469,7 +479,7 @@ hardware_interface::return_type RobotSystem::read(const rclcpp::Time &, const rc
 			}
 			const auto & sample = sensor_snap_[k];
 			std::copy(sample.values.begin(), sample.values.end(), sensor_values_[k].begin());
-			sensor_stamp_[k] = static_cast<double>(sample.stamp_ns) * 1e-9;
+			sensor_stamp_[k] = unistackbot_common::encodeUint64(sample.stamp_ns);
 			sensor_last_valid_ns_[k] = now;
 			sensor_valid_[k] = 1.0;
 		}
@@ -479,6 +489,10 @@ hardware_interface::return_type RobotSystem::read(const rclcpp::Time &, const rc
 		{
 			// 反馈新鲜度 (A批 R2): valid=false (从未见过合格反馈/失鲜撤销) 时不采——
 			// 历史数值保留供诊断, 不冒充当前观测
+			if (export_bus_state_ && snap_[i].sequence > bus_sequence_) {
+				bus_sequence_ = snap_[i].sequence;
+				bus_seq_ = unistackbot_common::encodeUint64(bus_sequence_);
+			}
 			if (!snap_[i].valid)
 			{
 				valid_[i] = 0.0;   // D2 反馈健康接缝: 失鲜/未发布 → 伴生接口显式 0 (旧值不冒充)
@@ -486,7 +500,7 @@ hardware_interface::return_type RobotSystem::read(const rclcpp::Time &, const rc
 			}
 			last_valid_ns_[i] = now;
 			valid_[i] = 1.0;
-			stamp_[i] = static_cast<double>(snap_[i].stamp_ns) * 1e-9;   // 源时间 (单调秒; D2 主任务)
+			stamp_[i] = unistackbot_common::encodeUint64(snap_[i].stamp_ns);
 			state_pos_[i] = snap_[i].fb.position;
 			state_vel_[i] = snap_[i].fb.speed;
 			state_eff_[i] = snap_[i].fb.tau;

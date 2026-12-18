@@ -91,7 +91,7 @@ private:
 	}
 	std::vector<std::string> obs_interfaces_;
 	std::string health_mode_;
-	bool strict_health_ = true;
+	bool strict_health_ = true, simulation_clock_ = false;
 	std::vector<std::array<int, 3>> routes_;
 	std::vector<std::size_t> loan_indices_;
 	CommandSlot io_storage_;
@@ -103,7 +103,7 @@ private:
 	std::vector<std::string> state_ref_names_;
 	std::vector<long> obs_row_state_idx_;   // 绑定行 → 状态接口索引 (on_activate 计算)
 	std::vector<long> obs_row_valid_idx_;   // [RC-02] 绑定行 → feedback_valid 接口索引 (-1=无)
-	std::vector<long> obs_row_stamp_idx_;   // [RC-02] 绑定行 → feedback_stamp 接口索引 (-1=无)
+	std::vector<long> obs_row_stamp_idx_, obs_row_low_idx_;   // [RC-02] 绑定行 → feedback_stamp_hi/lo 接口索引 (-1=无)
 	std::vector<std::string> obs_names_;   // 观测绑定序 (ControlState.observation_names 同源)
 
 	// 运行时 + I/O
@@ -158,7 +158,7 @@ private:
 	std::vector<std::string> estop_policies_;
 	enum class EstopPolicy : std::uint8_t { HoldPosition, ZeroVelocity, ZeroEffort, Delegate };
 	std::vector<EstopPolicy> policies_;
-	std::vector<long> position_indices_, health_indices_, stamp_indices_;
+	std::vector<long> position_indices_, health_indices_, stamp_indices_, low_indices_;
 	std::vector<double> estop_hold_refs_;
 	bool delegated_ = false;
 	std::atomic<bool> estop_active_{false};
@@ -177,7 +177,7 @@ private:
 		unistackbot_interface::srv::SubmitCommand::Response & res, bool stream = false);
 	bool buildAlgorithmCommand(const unistackbot_interface::msg::Command & msg,
 		unistackbot_algorithm::AlgorithmCommand & out);
-	[[nodiscard]] bool buildObservationView(unistackbot_algorithm::ObservationView & view);
+	[[nodiscard]] bool buildObservationView(unistackbot_algorithm::ObservationView & view, std::int64_t sim_ns);
 	void publishState();
 };
 

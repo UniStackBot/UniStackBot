@@ -49,7 +49,7 @@ target_link_libraries(follow PRIVATE unistackbot_contract::unistackbot_contract)
 install(TARGETS follow LIBRARY DESTINATION lib/unistackbot_plugins)
 ```
 
-宿主与准入工具共用 dlopen 加载器。插件和宿主须使用兼容的 C++ 工具链及 ABI v5。导出入口使用 C 链接，返回描述符数组，版本不符时在创建实例前拒绝。创建和释放均由插件完成。共享库保留到进程退出，替换库后重启进程。
+宿主与准入工具共用 dlopen 加载器。插件和宿主须使用兼容的 C++ 工具链及 ABI v6。导出入口使用 C 链接，返回描述符数组，版本不符时在创建实例前拒绝。创建和释放均由插件完成。共享库保留到进程退出，替换库后重启进程。
 
 | algorithm 写法 | 用途 |
 |---|---|
@@ -73,9 +73,9 @@ done
 "$out/install/lib/unistackbot_controller/qualify_algorithm_plugin" --plugin joint_position_adapter --host arm_controller --config src/UniStackBot/test/fixtures/real_udp_loopback/controllers.yaml --check-rt-safe
 ```
 
-### ABI v5 的输入与实时承诺
+### ABI v6 的输入与实时承诺
 
-旧插件需要用 v5 头文件重新编译。基类位于内联命名空间 `abi_v5`。不要缓存宿主传入的临时视图，配置时复制所需字段。
+旧插件需要用 v6 头文件重新编译。基类位于内联命名空间 `abi_v6`。不要缓存宿主传入的临时视图，配置时复制所需字段。
 
 | 字段 | 含义 |
 |---|---|
@@ -98,7 +98,7 @@ done
 
 ## 通过外部进程提供参考
 
-`external_algorithm_adapter` 在宿主内将 ROS 名称解析后的参考交给 ABI v5。外部节点订阅 `/<controller>/state`，按观测绑定行读取 `observation_values`、有效位和时间戳。一个资源可以有多行，须按配置辨别位置、速度及传感器分量。
+`external_algorithm_adapter` 在宿主内将 ROS 名称解析后的参考交给 ABI v6。外部节点订阅 `/<controller>/state`，按观测绑定行读取 `observation_values`、有效位和时间戳。一个资源可以有多行，须按配置辨别位置、速度及传感器分量。
 
 向 `/<controller>/command` 发布类型 12。每个 `direct_refs` 元素包含资源名、通道（0 位置、1 速度、2 力矩）、标量元素号 0、有限值及 `feedforward` 标志。同一帧每个接口只能出现一次。反馈和前馈参考都受相同的幅值与步长约束。配置在 `joints.<resource>` 下声明 `min_pos`、`max_pos`、`max_vel`、`max_effort` 和 `max_step_delta`。随仓 Piper 示例认领位置接口，力矩限值为零。
 
@@ -118,7 +118,7 @@ ros2 run unistackbot_controller qualify_algorithm_plugin \
 
 替换插件名和宿主即可复用同一配置，例如 `external_algorithm_adapter` 与 `piper_external_controller`。私有文件相对 controllers.yaml 所在目录解析，也支持 package URI。通用运动探针要求每个资源有位置观测，并支持 JointServo 或 DirectReference。自定义指令族需增加对应运动探针，缺少可测试的运动路径时准入失败。
 
-1. **契约和异常输入**。检查 ABI v5、能力位、非法命令、NaN 和 Inf 输入、参考数量及通道路由。过期 TTL 在共享的 Runtime 准入检查处拒绝。
+1. **契约和异常输入**。检查 ABI v6、能力位、非法命令、NaN 和 Inf 输入、参考数量及通道路由。过期 TTL 在共享的 Runtime 准入检查处拒绝。
 2. **生命周期**。从非零实测位开始，无目标运行 200 拍。合法指令必须产生运动。检查 kStop 事务回显和停稳，kResume 重锚后再检查 200 拍，并在运动时注入 100 拍失鲜，最后检查有界退出。无新参考时沿用上次宿主指令。
 3. **实时确定性**。inline_rt 必须带 `--check-rt-safe`，要求插件声明 rt_safe，测量线程在 activate、submit、step 中的 C++ new 计数为零。该钩子不覆盖直接 malloc 或其他线程。输出墙钟与线程 CPU 微秒分位数，最大墙钟须小于预算的一半。默认预算为 dt_s 的 50%。前三关由 CLI 执行，失败返回 1。
 4. **目标机复验**。按[工具说明](../../unistackbot_tool/README.md)运行只读体检，叠加生产负载后复测，使用实机 MCAP 核对周期抖动和执行余量。若 wall_us 明显高于 cpu_us，检查调度、抢占和等待。二者同时偏高时检查算法计算量。单次样本无法证明最坏情况上界。

@@ -54,7 +54,8 @@
       <state_interface name="velocity"/>
       <state_interface name="effort"/>
       <state_interface name="feedback_valid"/>
-      <state_interface name="feedback_stamp"/>
+      <state_interface name="feedback_stamp_hi"/>
+      <state_interface name="feedback_stamp_lo"/>
       <param name="slot_kind">arm_head</param>
       <param name="slot_bus">0</param>
       <param name="slot_motor">0</param>
@@ -67,7 +68,8 @@
       <state_interface name="velocity"/>
       <state_interface name="effort"/>
       <state_interface name="feedback_valid"/>
-      <state_interface name="feedback_stamp"/>
+      <state_interface name="feedback_stamp_hi"/>
+      <state_interface name="feedback_stamp_lo"/>
       <param name="slot_kind">arm_head</param>
       <param name="slot_bus">0</param>
       <param name="slot_motor">1</param>
@@ -80,7 +82,8 @@
       <state_interface name="velocity"/>
       <state_interface name="effort"/>
       <state_interface name="feedback_valid"/>
-      <state_interface name="feedback_stamp"/>
+      <state_interface name="feedback_stamp_hi"/>
+      <state_interface name="feedback_stamp_lo"/>
       <param name="slot_kind">arm_head</param>
       <param name="slot_bus">0</param>
       <param name="slot_motor">2</param>
@@ -93,7 +96,8 @@
       <state_interface name="velocity"/>
       <state_interface name="effort"/>
       <state_interface name="feedback_valid"/>
-      <state_interface name="feedback_stamp"/>
+      <state_interface name="feedback_stamp_hi"/>
+      <state_interface name="feedback_stamp_lo"/>
       <param name="slot_kind">arm_head</param>
       <param name="slot_bus">0</param>
       <param name="slot_motor">3</param>
@@ -106,7 +110,8 @@
       <state_interface name="velocity"/>
       <state_interface name="effort"/>
       <state_interface name="feedback_valid"/>
-      <state_interface name="feedback_stamp"/>
+      <state_interface name="feedback_stamp_hi"/>
+      <state_interface name="feedback_stamp_lo"/>
       <param name="slot_kind">arm_head</param>
       <param name="slot_bus">0</param>
       <param name="slot_motor">4</param>
@@ -119,7 +124,8 @@
       <state_interface name="velocity"/>
       <state_interface name="effort"/>
       <state_interface name="feedback_valid"/>
-      <state_interface name="feedback_stamp"/>
+      <state_interface name="feedback_stamp_hi"/>
+      <state_interface name="feedback_stamp_lo"/>
       <param name="slot_kind">arm_head</param>
       <param name="slot_bus">0</param>
       <param name="slot_motor">5</param>
