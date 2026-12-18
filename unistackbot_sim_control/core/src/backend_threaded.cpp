@@ -8,10 +8,10 @@ namespace unistackbot_sim_control
 namespace
 {
 
-constexpr int kPlantRateHz = 1000;   // plant 自带节拍 (真机伺服环同量级)
-constexpr double kPlantDt = 0.001;   // = 1 / kPlantRateHz
+constexpr int kPlantRateHz = 1000; // plant 自带节拍 (真机伺服环同量级)
+constexpr double kPlantDt = 0.001; // = 1 / kPlantRateHz
 
-}  // namespace
+} // namespace
 
 bool BackendThreaded::init(const std::vector<JointMeta> & joints, std::string & message)
 {
@@ -37,15 +37,19 @@ bool BackendThreaded::activate()
 {
 	if (plant_thread_.joinable())
 	{
-		return true;   // 重复 activate 幂等
+		return true; // 重复 activate 幂等
 	}
 	running_.store(true);
 	freeze_.store(false);
 	try
 	{
-		plant_thread_ = std::thread([this]() { plantLoop(); });
+		plant_thread_ = std::thread(
+			[this]()
+			{
+				plantLoop();
+			});
 	}
-	catch (const std::exception &)   // 边界兜底: 线程资源耗尽会抛 (规范 27)
+	catch (const std::exception &) // 边界兜底: 线程资源耗尽会抛 (规范 27)
 	{
 		running_.store(false);
 		return false;
@@ -58,7 +62,7 @@ void BackendThreaded::deactivate()
 	running_.store(false);
 	if (plant_thread_.joinable())
 	{
-		plant_thread_.join();   // 有界: 循环每拍自查退出旗标, 至多 1 拍
+		plant_thread_.join(); // 有界: 循环每拍自查退出旗标, 至多 1 拍
 	}
 }
 
@@ -70,7 +74,7 @@ void BackendThreaded::transmit(const std::vector<double> & cmd_position)
 	{
 		c.position[i] = cmd_position[i];
 	}
-	cmd_latest_.publish(c);   // 值通道: 覆盖写, 无满/丢概念
+	cmd_latest_.publish(c); // 值通道: 覆盖写, 无满/丢概念
 }
 
 void BackendThreaded::requestState(const std::vector<double> & state_position, const std::vector<double> & state_velocity)
@@ -87,8 +91,8 @@ void BackendThreaded::requestState(const std::vector<double> & state_position, c
 
 void BackendThreaded::step(const std::vector<double> & cmd_position, std::vector<double> & state_position, std::vector<double> & state_velocity, double dt, bool integrate)
 {
-	(void)cmd_position;   // 命令经 transmit() 发布
-	(void)dt;             // 节拍归 plant 自带时钟
+	(void)cmd_position; // 命令经 transmit() 发布
+	(void)dt;           // 节拍归 plant 自带时钟
 	freeze_.store(!integrate, std::memory_order_relaxed);
 
 	// 取最新快照; 无快照(尚无数据)时保持现值。
@@ -141,7 +145,7 @@ void BackendThreaded::plantLoop()
 		{
 			if (freeze_.load(std::memory_order_relaxed))
 			{
-				step_tokens_.fetch_sub(1);   // 消费一枚单步令牌
+				step_tokens_.fetch_sub(1); // 消费一枚单步令牌
 			}
 			core_.step(core_cmd_, core_pos_, core_vel_, kPlantDt, true);
 		}
@@ -164,4 +168,4 @@ void BackendThreaded::plantLoop()
 	}
 }
 
-}  // namespace unistackbot_sim_control
+} // namespace unistackbot_sim_control

@@ -23,23 +23,24 @@
  * 内部失效停事件 → 宿主保护锁存 (ControlState.protection_latched), 不伪造停止事务确认;
  * recover = 唯一清保护 + kResume 入口 (普通恢复不越过宿主 Recover)。
  */
-#include <memory>
 #include "flight_recorder/flight_recorder.hpp"
-#include "std_srvs/srv/trigger.hpp"
-#include "std_msgs/msg/bool.hpp"
+#include "runtime/runtime_context.hpp"
+#include "ulog/ulog.hpp"
+#include "unistackbot_interface/msg/command.hpp"
+#include "unistackbot_interface/msg/control_state.hpp"
+#include "unistackbot_interface/srv/command_receipt.hpp"
 #include "unistackbot_interface/srv/emergency_stop.hpp"
+#include "unistackbot_interface/srv/recover.hpp"
+#include "unistackbot_interface/srv/submit_command.hpp"
+
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "controller_interface/controller_interface.hpp"
 #include "realtime_tools/realtime_publisher.hpp"
-
-#include "unistackbot_interface/msg/command.hpp"
-#include "unistackbot_interface/msg/control_state.hpp"
-#include "unistackbot_interface/srv/command_receipt.hpp"
-#include "unistackbot_interface/srv/recover.hpp"
-#include "unistackbot_interface/srv/submit_command.hpp"
-#include "runtime/runtime_context.hpp"
+#include "std_msgs/msg/bool.hpp"
+#include "std_srvs/srv/trigger.hpp"
 
 namespace unistackbot_controller
 {
@@ -48,65 +49,126 @@ class UnifiedController final : public controller_interface::ControllerInterface
 {
 public:
 	[[nodiscard]] controller_interface::CallbackReturn on_init() override;
-	[[nodiscard]] controller_interface::CallbackReturn on_configure(
-		const rclcpp_lifecycle::State & previous_state) override;
-	[[nodiscard]] controller_interface::CallbackReturn on_activate(
-		const rclcpp_lifecycle::State & previous_state) override;
-	[[nodiscard]] controller_interface::CallbackReturn on_deactivate(
-		const rclcpp_lifecycle::State & previous_state) override;
-	[[nodiscard]] controller_interface::InterfaceConfiguration command_interface_configuration()
-		const override;
-	[[nodiscard]] controller_interface::InterfaceConfiguration state_interface_configuration()
-		const override;
-	controller_interface::return_type update(const rclcpp::Time & time,
-		const rclcpp::Duration & period) override;
+	[[nodiscard]] controller_interface::CallbackReturn on_configure(const rclcpp_lifecycle::State & previous_state) override;
+	[[nodiscard]] controller_interface::CallbackReturn on_activate(const rclcpp_lifecycle::State & previous_state) override;
+	[[nodiscard]] controller_interface::CallbackReturn on_deactivate(const rclcpp_lifecycle::State & previous_state) override;
+	[[nodiscard]] controller_interface::InterfaceConfiguration command_interface_configuration() const override;
+	[[nodiscard]] controller_interface::InterfaceConfiguration state_interface_configuration() const override;
+	controller_interface::return_type update(const rclcpp::Time & time, const rclcpp::Duration & period) override;
 
 private:
+	static constexpr std::uint64_t kOverrunStop = UINT64_MAX;
+	static constexpr std::uint64_t kOutputStaleStop = UINT64_MAX - 1;
+
+	std::uint64_t stopGeneration() const
+	{
+		const std::uint64_t stop = estop_generation_.load();
+		if (stop)
+		{
+			return stop;
+		}
+		else
+		{
+			if (overrun_latched_.load())
+			{
+				return kOverrunStop;
+			}
+			else
+			{
+				if (output_stale_latched_.load())
+				{
+					return kOutputStaleStop;
+				}
+				else
+				{
+					return 0;
+				}
+			}
+		}
+	}
+
+	using StatePublisher = realtime_tools::RealtimePublisher<unistackbot_interface::msg::ControlState>;
+
+	struct TelemetrySnapshot
+	{
+		std::vector<double> values;
+		std::vector<std::uint8_t> valid;
+		std::vector<std::uint64_t> stamps_ns;
+		std::uint64_t reference_sequence{};
+	};
+
+	bool configureFlight();
+	void recordFlight(std::uint64_t start, std::uint64_t generation);
+
+	// ── 内部 ──
+	controller_interface::CallbackReturn configureRuntime();
+	void setupIo();
+	using EmergencyStop = unistackbot_interface::srv::EmergencyStop;
+
+	enum class EstopPolicy : std::uint8_t
+	{
+		HoldPosition,
+		ZeroVelocity,
+		ZeroEffort,
+		Delegate
+	};
+
+	void captureStop(std::uint64_t generation);
+
+	bool handleEmergencyStop(bool enable, std::string & message);
+	void onEmergencyStopTopic(bool active);
+	void handleCommand(const unistackbot_interface::msg::Command::SharedPtr msg);
+	bool handleSubmit(const unistackbot_interface::msg::Command & cmd, unistackbot_interface::srv::SubmitCommand::Response & res, bool stream = false);
+	bool buildAlgorithmCommand(const unistackbot_interface::msg::Command & msg, unistackbot_algorithm::AlgorithmCommand & out);
+	[[nodiscard]] bool buildObservationView(unistackbot_algorithm::ObservationView & view, std::int64_t sim_ns);
+	void publishState();
+
+private:
+	unistackbot_common::ULogSession log_session_;
 	// 参数装配 (on_init)
 	std::string algorithm_name_;
 	std::string model_path_;
 	std::string private_config_path_;
 	double dt_s_ = 0.002;
-	std::vector<std::string> joints_;              // 命令资源 (参数键 command_resources)
-	std::vector<std::string> obs_res_, obs_kind_, obs_unit_;   // 观测绑定平行数组
+	std::vector<std::string> joints_; // 命令资源 (参数键 command_resources)
+	std::vector<std::string> obs_res_;
+	std::vector<std::string> obs_kind_;
+	std::vector<std::string> obs_unit_; // 观测绑定平行数组
 	std::vector<std::string> ee_frames_;
 	std::string worker_name_;
 	RuntimeCapacityConfig capacity_;
-	static constexpr std::uint64_t kOverrunStop = UINT64_MAX;
-	static constexpr std::uint64_t kOutputStaleStop = UINT64_MAX - 1;
 	std::atomic<bool> output_stale_latched_{false};
 	std::atomic<std::uint64_t> last_output_ns_{0};
-	std::uint64_t effective_ttl_ns_ = 0, default_ttl_ns_ = 0;
+	std::uint64_t effective_ttl_ns_ = 0;
+	std::uint64_t default_ttl_ns_ = 0;
 	std::int64_t async_output_timeout_ms_ = 0;
 	bool latch_hold_ = true;
-	std::uint64_t overrun_limit_ = 3, reported_overruns_ = 0;
-	std::atomic<std::uint64_t> overrun_count_{0}, consecutive_overruns_{0};
-	std::atomic<std::uint64_t> last_overrun_wall_ns_{0}, last_overrun_cpu_ns_{0};
+	std::uint64_t overrun_limit_ = 3;
+	std::uint64_t reported_overruns_ = 0;
+	std::atomic<std::uint64_t> overrun_count_{0};
+	std::atomic<std::uint64_t> consecutive_overruns_{0};
+	std::atomic<std::uint64_t> last_overrun_wall_ns_{0};
+	std::atomic<std::uint64_t> last_overrun_cpu_ns_{0};
 	std::atomic<bool> overrun_latched_{false};
 	std::uint64_t inline_exec_ns_ = 0;
-	std::uint64_t stopGeneration() const {
-		const auto stop = estop_generation_.load();
-		return stop ? stop : (overrun_latched_.load() ? kOverrunStop :
-			(output_stale_latched_.load() ? kOutputStaleStop : 0));
-	}
 	std::vector<std::string> obs_interfaces_;
 	std::string health_mode_;
-	bool strict_health_ = true, simulation_clock_ = false;
+	bool strict_health_ = true;
+	bool simulation_clock_ = false;
 	std::vector<std::array<int, unistackbot_algorithm::kMaxCommandChannelCount>> routes_;
 	std::vector<std::size_t> loan_indices_;
 	CommandSlot io_storage_;
 	std::string command_iface_ = "position";
-
 	// 接口引用 (on_configure 后定址; update 直用)
 	std::vector<std::string> cmd_iface_names_;
 	std::vector<std::reference_wrapper<const hardware_interface::LoanedStateInterface>> state_refs_;
 	std::vector<std::string> state_ref_names_;
-	std::vector<long> obs_row_state_idx_;   // 绑定行 → 状态接口索引 (on_activate 计算)
-	std::vector<long> obs_row_valid_idx_;   // [RC-02] 绑定行 → feedback_valid 接口索引 (-1=无)
-	std::vector<long> obs_row_stamp_idx_, obs_row_low_idx_;   // [RC-02] 绑定行 → feedback_stamp_hi/lo 接口索引 (-1=无)
-	std::vector<std::string> obs_names_;   // 观测绑定序 (ControlState.observation_names 同源)
-
-	// 运行时 + I/O
+	std::vector<long> obs_row_state_idx_; // 绑定行 → 状态接口索引 (on_activate 计算)
+	std::vector<long> obs_row_valid_idx_; // [RC-02] 绑定行 → feedback_valid 接口索引 (-1=无)
+	std::vector<long> obs_row_stamp_idx_;
+	std::vector<long> obs_row_low_idx_;  // [RC-02] 绑定行 → feedback_stamp_hi/lo 接口索引 (-1=无)
+	std::vector<std::string> obs_names_; // 观测绑定序 (ControlState.observation_names 同源)
+										// 运行时 + I/O
 	// Non-RT publication and stop/recovery commit only. The active RT owner
 	// is stable from activate through deactivate, with no shared_ptr copies.
 	std::mutex runtime_mu_;
@@ -115,29 +177,20 @@ private:
 	rclcpp::Service<unistackbot_interface::srv::SubmitCommand>::SharedPtr submit_srv_;
 	rclcpp::Service<unistackbot_interface::srv::CommandReceipt>::SharedPtr receipt_srv_;
 	rclcpp::Service<unistackbot_interface::srv::Recover>::SharedPtr recover_srv_;
-	using StatePublisher = realtime_tools::RealtimePublisher<unistackbot_interface::msg::ControlState>;
 	std::shared_ptr<StatePublisher> state_pub_;
 	rclcpp::TimerBase::SharedPtr state_timer_;
-
 	// RT↔宿主缓存
 	std::vector<double> safe_hold_refs_;
-	std::vector<double> last_refs_;      // 命令接口序的参考值
+	std::vector<double> last_refs_; // 命令接口序的参考值
 	bool refs_valid_ = false;
 	std::atomic<bool> anchored_ = false;
-	struct TelemetrySnapshot {
-		std::vector<double> values;
-		std::vector<std::uint8_t> valid;
-		std::vector<std::uint64_t> stamps_ns;
-		std::uint64_t reference_sequence{};
-	};
 	unistackbot_common::SpscSlotExchange<TelemetrySnapshot> telemetry_ch_;
-	TelemetrySnapshot last_telemetry_;  // publishState owns the only reader
+	TelemetrySnapshot last_telemetry_; // publishState owns the only reader
 	std::atomic<bool> last_anchor_valid_{false};
-	std::uint64_t last_ref_seq_{}, cm_write_ns_{};
+	std::uint64_t last_ref_seq_{};
+	std::uint64_t cm_write_ns_{};
 	OutputTiming last_timing_{};
 	std::mutex lifecycle_io_;
-	bool configureFlight();
-	void recordFlight(std::uint64_t start, std::uint64_t generation);
 	std::shared_ptr<unistackbot_common::flight::FlightRecorder> flight_;
 	std::vector<double> flight_obs_;
 	std::vector<std::uint8_t> flight_valid_;
@@ -145,21 +198,20 @@ private:
 	std::atomic<std::uint64_t> estop_edges_{0};
 	std::uint64_t recorded_estop_edge_ = 0;
 	bool previous_protection_ = false;
-	rclcpp::CallbackGroup::SharedPtr dump_group_, estop_group_, stream_group_;
+	rclcpp::CallbackGroup::SharedPtr dump_group_;
+	rclcpp::CallbackGroup::SharedPtr estop_group_;
+	rclcpp::CallbackGroup::SharedPtr stream_group_;
 	rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr dump_service_;
 	std::uint64_t observation_snapshot_counter_ = 0;
-
-	// ── 内部 ──
-	controller_interface::CallbackReturn configureRuntime();
-	void setupIo();
-	using EmergencyStop = unistackbot_interface::srv::EmergencyStop;
 	rclcpp::Service<EmergencyStop>::SharedPtr estop_service_;
 	rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr estop_subscription_;
 	std::string estop_topic_;
 	std::vector<std::string> estop_policies_;
-	enum class EstopPolicy : std::uint8_t { HoldPosition, ZeroVelocity, ZeroEffort, Delegate };
 	std::vector<EstopPolicy> policies_;
-	std::vector<long> position_indices_, health_indices_, stamp_indices_, low_indices_;
+	std::vector<long> position_indices_;
+	std::vector<long> health_indices_;
+	std::vector<long> stamp_indices_;
+	std::vector<long> low_indices_;
 	std::vector<double> estop_hold_refs_;
 	bool delegated_ = false;
 	std::atomic<bool> estop_active_{false};
@@ -168,20 +220,10 @@ private:
 	std::atomic<std::uint64_t> next_generation_{0};
 	std::uint64_t captured_generation_ = 0;
 	std::atomic<std::uint8_t> stop_phase_state_{0};
-	void captureStop(std::uint64_t generation);
 	double state_publish_rate_hz_ = 50;
 	std::uint64_t stream_ttl_ns_ = 500000000;
-	bool handleEmergencyStop(bool enable, std::string & message);
-	void onEmergencyStopTopic(bool active);
-	void handleCommand(const unistackbot_interface::msg::Command::SharedPtr msg);
-	bool handleSubmit(const unistackbot_interface::msg::Command & cmd,
-		unistackbot_interface::srv::SubmitCommand::Response & res, bool stream = false);
-	bool buildAlgorithmCommand(const unistackbot_interface::msg::Command & msg,
-		unistackbot_algorithm::AlgorithmCommand & out);
-	[[nodiscard]] bool buildObservationView(unistackbot_algorithm::ObservationView & view, std::int64_t sim_ns);
-	void publishState();
 };
 
-}  // namespace unistackbot_controller
+} // namespace unistackbot_controller
 
-#endif  // UNISTACKBOT_CONTROLLER__UNIFIED_CONTROLLER__UNIFIED_CONTROLLER_HPP_
+#endif // UNISTACKBOT_CONTROLLER__UNIFIED_CONTROLLER__UNIFIED_CONTROLLER_HPP_

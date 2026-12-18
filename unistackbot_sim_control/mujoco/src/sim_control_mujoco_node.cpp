@@ -24,18 +24,18 @@
  * 是 /sim_control/pause)。
  */
 
+#include "ulog/ulog.hpp"
+#include "unistackbot_sim_control/sim_control_contract.hpp"
+
 #include <chrono>
 #include <memory>
 #include <string>
 
-#include "rclcpp/rclcpp.hpp"
-
 #include "mujoco_ros2_control_msgs/srv/reset_world.hpp"
 #include "mujoco_ros2_control_msgs/srv/set_pause.hpp"
 #include "mujoco_ros2_control_msgs/srv/step_simulation.hpp"
+#include "rclcpp/rclcpp.hpp"
 #include "std_msgs/msg/bool.hpp"
-#include "ulog/ulog.hpp"
-#include "unistackbot_sim_control/sim_control_contract.hpp"
 
 using ResetWorld = mujoco_ros2_control_msgs::srv::ResetWorld;
 using SetPause = mujoco_ros2_control_msgs::srv::SetPause;
@@ -46,6 +46,8 @@ using unistackbot_sim_control::SimControlServer;
 
 int main(int argc, char ** argv)
 {
+	unistackbot_common::ULogSession log_session;
+	log_session.startConsole();
 	rclcpp::init(argc, argv);
 	auto node = rclcpp::Node::make_shared("sim_control_mujoco");
 	const std::string ns = "/mujoco_ros2_control_node";
@@ -62,81 +64,84 @@ int main(int argc, char ** argv)
 	{
 		switch (cmd.type)
 		{
-			case SimCmdType::PAUSE:
+		case SimCmdType::PAUSE:
+		{
+			auto req = std::make_shared<SetPause::Request>();
+			req->paused = true;
+			if (!pause_cli->service_is_ready())
 			{
-				auto req = std::make_shared<SetPause::Request>();
-				req->paused = true;
-				if (!pause_cli->service_is_ready())
-				{
-					message = "mujoco set_pause 服务未就绪 (链未起?)";
-					return false;
-				}
-				pause_cli->async_send_request(req);
-				paused_now = true;
-				message = "已发送 " + ns + "/set_pause(true)";
-				return true;
-			}
-			case SimCmdType::RESUME:
-			{
-				auto req = std::make_shared<SetPause::Request>();
-				req->paused = false;
-				if (!pause_cli->service_is_ready())
-				{
-					message = "mujoco set_pause 服务未就绪 (链未起?)";
-					return false;
-				}
-				pause_cli->async_send_request(req);
-				paused_now = false;
-				message = "已发送 " + ns + "/set_pause(false)";
-				return true;
-			}
-			case SimCmdType::STEP:
-			{
-				auto req = std::make_shared<StepSimulation::Request>();
-				req->steps = 1;
-				if (!step_cli->service_is_ready())
-				{
-					message = "mujoco step_simulation 服务未就绪 (链未起?)";
-					return false;
-				}
-				step_cli->async_send_request(req);
-				message = "已发送 " + ns + "/step_simulation(1) — 语义=暂停态推进一步";
-				return true;
-			}
-			case SimCmdType::RESET:
-			{
-				auto req = std::make_shared<ResetWorld::Request>();
-				// 空 keyframe = 启动时捕获的初态; 不用 state_overrides (那是世界级复位)
-				if (!reset_cli->service_is_ready())
-				{
-					message = "mujoco reset_world 服务未就绪 (链未起?)";
-					return false;
-				}
-				reset_cli->async_send_request(req, [logger](rclcpp::Client<ResetWorld>::SharedFuture future)
-					{
-						const auto & response = future.get();
-						if (!response->success)
-						{
-							ULOG_WARN("reset_world 应答 success=false: %s", response->message.c_str());
-						}
-					});
-				message = "已发送 " + ns + "/reset_world (世界级复位含时间回卷; "
-					"控制器命令保持位会拉回, 建议配合 pause 使用)";
-				return true;
-			}
-			default:
-			{
-				message = "不应到达";
+				message = "mujoco set_pause 服务未就绪 (链未起?)";
 				return false;
 			}
+			pause_cli->async_send_request(req);
+			paused_now = true;
+			message = "已发送 " + ns + "/set_pause(true)";
+			return true;
+		}
+		case SimCmdType::RESUME:
+		{
+			auto req = std::make_shared<SetPause::Request>();
+			req->paused = false;
+			if (!pause_cli->service_is_ready())
+			{
+				message = "mujoco set_pause 服务未就绪 (链未起?)";
+				return false;
+			}
+			pause_cli->async_send_request(req);
+			paused_now = false;
+			message = "已发送 " + ns + "/set_pause(false)";
+			return true;
+		}
+		case SimCmdType::STEP:
+		{
+			auto req = std::make_shared<StepSimulation::Request>();
+			req->steps = 1;
+			if (!step_cli->service_is_ready())
+			{
+				message = "mujoco step_simulation 服务未就绪 (链未起?)";
+				return false;
+			}
+			step_cli->async_send_request(req);
+			message = "已发送 " + ns + "/step_simulation(1) — 语义=暂停态推进一步";
+			return true;
+		}
+		case SimCmdType::RESET:
+		{
+			auto req = std::make_shared<ResetWorld::Request>();
+			// 空 keyframe = 启动时捕获的初态; 不用 state_overrides (那是世界级复位)
+			if (!reset_cli->service_is_ready())
+			{
+				message = "mujoco reset_world 服务未就绪 (链未起?)";
+				return false;
+			}
+			reset_cli->async_send_request(
+				req,
+				[logger](rclcpp::Client<ResetWorld>::SharedFuture future)
+				{
+					const auto & response = future.get();
+					if (!response->success)
+					{
+						ULOG_WARN("reset_world 应答 success=false: %s", response->message.c_str());
+					}
+				});
+			message = "已发送 " + ns +
+				"/reset_world (世界级复位含时间回卷; "
+				"控制器命令保持位会拉回, 建议配合 pause 使用)";
+			return true;
+		}
+		default:
+		{
+			message = "不应到达";
+			return false;
+		}
 		}
 	};
 
 	auto reject_all = [](const std::vector<std::string> &, const std::vector<double> &, const std::vector<double> &, SimCommand &, std::string & message)
 	{
 		message = "mujoco adapter: 不支持 set_joint_state 运行期瞬移 "
-			"(原生无等价; ResetWorld 的 state_overrides 是世界级复位+时间回卷, "
-			"语义≠瞬移; MJCF keyframe 经 reset 使用)";
+				"(原生无等价; ResetWorld 的 state_overrides 是世界级复位+时间回卷, "
+				"语义≠瞬移; MJCF keyframe 经 reset 使用)";
 		return false;
 	};
 
@@ -146,7 +151,9 @@ int main(int argc, char ** argv)
 	// paused_now 与 sink 串行, 无需原子)。句柄必须持有 (裸 create_* 立即析构,
 	// 2026-10-15 gz 适配器同日实锤)
 	auto paused_pub = node->create_publisher<std_msgs::msg::Bool>(unistackbot_sim_control::kPausedTopic, 10);
-	auto paused_timer = node->create_wall_timer(std::chrono::duration<double>(1.0 / unistackbot_sim_control::kPausedTopicHz), [&paused_now, &paused_pub]()
+	auto paused_timer = node->create_wall_timer(
+		std::chrono::duration<double>(1.0 / unistackbot_sim_control::kPausedTopicHz),
+		[&paused_now, &paused_pub]()
 		{
 			std_msgs::msg::Bool b;
 			b.data = paused_now;

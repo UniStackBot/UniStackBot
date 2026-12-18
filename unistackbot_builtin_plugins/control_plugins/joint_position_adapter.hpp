@@ -41,6 +41,12 @@
  * 事件码 (adapter 局部, severity 0info/1warn/2error): 2 = 观测失效通告;
  * 5 = 观测失效触发受控停 (旧目标作废, 无宿主事务时以代次+事件交付, 不冒充 tx 回执)。
  */
+#include "ruckig/otg_stream.hpp"
+#include "ruckig/ruckig.hpp"
+#include "unistackbot_algorithm/control/algorithm.hpp"
+#include "unistackbot_algorithm/control/capabilities.hpp"
+#include "unistackbot_algorithm/control/contract_version.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -51,12 +57,6 @@
 #include <vector>
 
 #include <yaml-cpp/yaml.h>
-
-#include "ruckig/ruckig.hpp"
-#include "ruckig/otg_stream.hpp"
-#include "unistackbot_algorithm/control/algorithm.hpp"
-#include "unistackbot_algorithm/control/capabilities.hpp"
-#include "unistackbot_algorithm/control/contract_version.hpp"
 
 namespace unistackbot_algorithm
 {
@@ -73,8 +73,7 @@ public:
 		if (config.abi_version != kAlgorithmAbiVersion)
 		{
 			r.code = Status::kInvalid;
-			std::snprintf(r.reason, sizeof(r.reason), "abi_version %u != 契约 %u",
-				config.abi_version, kAlgorithmAbiVersion);
+			std::snprintf(r.reason, sizeof(r.reason), "abi_version %u != 契约 %u", config.abi_version, kAlgorithmAbiVersion);
 			return r;
 		}
 		if (config.command_resources.count == 0 || !config.command_resources.data || (config.observation_bindings.count && !config.observation_bindings.data))
@@ -83,15 +82,15 @@ public:
 			std::snprintf(r.reason, sizeof(r.reason), "invalid configuration spans");
 			return r;
 		}
-		if (!config.command_channel_masks.data || config.command_channel_masks.count != config.command_resources.count) {
+		if (!config.command_channel_masks.data || config.command_channel_masks.count != config.command_resources.count)
+		{
 			r.code = Status::kInvalid;
 			return r;
 		}
 		if (config.dt_s <= 0.0 || config.dt_s < kMinDtS || config.dt_s > kMaxDtS)
 		{
 			r.code = Status::kInvalid;
-			std::snprintf(r.reason, sizeof(r.reason), "dt_s %.6f 不在 [%.4f, %.3f]",
-				config.dt_s, kMinDtS, kMaxDtS);
+			std::snprintf(r.reason, sizeof(r.reason), "dt_s %.6f 不在 [%.4f, %.3f]", config.dt_s, kMinDtS, kMaxDtS);
 			return r;
 		}
 		if (config.private_config_path[0] == '\0')
@@ -120,7 +119,9 @@ public:
 		}
 		// 机型资产装载 (非 RT, configure 期): 单位/限位/速度逐关节 + OTG a/j
 		std::vector<JointSpec> specs;
-		double a_max = 0.0, j_max = 0.0, jump_max = 0.1;
+		double a_max = 0.0;
+		double j_max = 0.0;
+		double jump_max = 0.1;
 		std::string why;
 		if (!loadJointSpecs(config.private_config_path, res, specs, a_max, j_max, jump_max, why))
 		{
@@ -137,7 +138,8 @@ public:
 		}
 		for (std::size_t i = 0; i < res.size(); ++i)
 		{
-			const ObservationBinding * pb = nullptr, * vb = nullptr;
+			const ObservationBinding * pb = nullptr;
+			const ObservationBinding * vb = nullptr;
 			for (const auto & b : bindings)
 			{
 				if (std::strncmp(b.resource, res[i].c_str(), kMaxResourceName) != 0)
@@ -156,18 +158,16 @@ public:
 			if (pb == nullptr)
 			{
 				r.code = Status::kInvalid;
-				std::snprintf(r.reason, sizeof(r.reason), "资源 '%s' 缺 position 观测绑定 (锚定必需)",
-					res[i].c_str());
+				std::snprintf(r.reason, sizeof(r.reason), "资源 '%s' 缺 position 观测绑定 (锚定必需)", res[i].c_str());
 				return r;
 			}
 			if (static_cast<Unit>(pb->unit) != specs[i].unit)
 			{
 				r.code = Status::kInvalid;
-				std::snprintf(r.reason, sizeof(r.reason), "资源 '%s' 绑定单位 %u != 机型资产单位 %u",
-					res[i].c_str(), static_cast<unsigned>(pb->unit), static_cast<unsigned>(specs[i].unit));
+				std::snprintf(r.reason, sizeof(r.reason), "资源 '%s' 绑定单位 %u != 机型资产单位 %u", res[i].c_str(), static_cast<unsigned>(pb->unit), static_cast<unsigned>(specs[i].unit));
 				return r;
 			}
-			(void)vb;   // 缺失/单位异常在 activate 期按无效速度 0 兜底, 不阻塞装配
+			(void)vb; // 缺失/单位异常在 activate 期按无效速度 0 兜底, 不阻塞装配
 		}
 		auto impl = std::make_unique<Impl>();
 		impl->resources_ = std::move(res);
@@ -210,6 +210,7 @@ public:
 		r.capabilities.supports[static_cast<std::size_t>(CommandType::kStop)] = true;
 		r.capabilities.supports[static_cast<std::size_t>(CommandType::kResume)] = true;
 		r.capabilities.supports[static_cast<std::size_t>(CommandType::kLinearServo)] = impl_->linear_ok_;
+		// Preserve default initialization of the ABI name buffers.
 		impl_->names.reset(new ResourceName[config.command_resources.count]);
 		std::memcpy(impl_->names.get(), config.command_resources.data, config.command_resources.count * sizeof(ResourceName));
 		impl_->group = {{impl_->names.get(), config.command_resources.count}, false};
@@ -217,8 +218,8 @@ public:
 		r.capabilities.observation_dependencies = impl_->group.resources;
 		r.capabilities.min_dt_s = kMinDtS;
 		r.capabilities.max_dt_s = kMaxDtS;
-		r.capabilities.produces_reference_sequence = true;   // OTG 连续参考流
-		r.capabilities.max_plan_horizon_steps = 0;           // 无计划模块
+		r.capabilities.produces_reference_sequence = true; // OTG 连续参考流
+		r.capabilities.max_plan_horizon_steps = 0;         // 无计划模块
 		r.code = Status::kOk;
 		return r;
 	}
@@ -244,15 +245,12 @@ public:
 		std::fill(v.begin(), v.end(), 0.0);
 		for (std::size_t i = 0; i < n; ++i)
 		{
-			const ObservationField * p = findField(initial, impl_->bindings_,
-				impl_->resources_[i].c_str(), FieldKind::kPosition);
-			const ObservationField * vel = findField(initial, impl_->bindings_,
-				impl_->resources_[i].c_str(), FieldKind::kVelocity);
+			const ObservationField * p = findField(initial, impl_->bindings_, impl_->resources_[i].c_str(), FieldKind::kPosition);
+			const ObservationField * vel = findField(initial, impl_->bindings_, impl_->resources_[i].c_str(), FieldKind::kVelocity);
 			if (p == nullptr || !p->valid || !std::isfinite(p->value))
 			{
 				r.code = Status::kNotReady;
-				std::snprintf(r.reason, sizeof(r.reason), "锚缺 '%s' 有效位置观测 (非零锚定必需)",
-					impl_->resources_[i].c_str());
+				std::snprintf(r.reason, sizeof(r.reason), "锚缺 '%s' 有效位置观测 (非零锚定必需)", impl_->resources_[i].c_str());
 				return r;
 			}
 			q[i] = p->value;
@@ -265,7 +263,7 @@ public:
 		impl_->otg.reset(q, v);
 		impl_->out_pos_ = q;
 		impl_->last_ref_ = q;
-		impl_->target_ = q;              // 目标 = 实测 (保持), 新目标须 submit
+		impl_->target_ = q; // 目标 = 实测 (保持), 新目标须 submit
 		impl_->target_set_ = false;
 		impl_->stop_requested_ = false;
 		impl_->state_ = RunState::kReady;
@@ -278,8 +276,7 @@ public:
 		return r;
 	}
 
-	[[nodiscard]] Admission submit(const AlgorithmCommand & command,
-		const ObservationView & /*observation*/) override
+	[[nodiscard]] Admission submit(const AlgorithmCommand & command, const ObservationView & /*observation*/) override
 	{
 		Admission a{AdmissionKind::kRejected, AdmissionReason::kNone, 0, false};
 		if (!impl_)
@@ -292,8 +289,7 @@ public:
 			a.reason = AdmissionReason::kInputInvalid;
 			return a;
 		}
-		const bool motion = command.type == CommandType::kJointServo ||
-			command.type == CommandType::kLinearServo;
+		const bool motion = command.type == CommandType::kJointServo || command.type == CommandType::kLinearServo;
 		if (motion && (impl_->state_ == RunState::kStopping || impl_->state_ == RunState::kHolding))
 		{
 			// 停止闩锁中不受新运动 (与臂适配软停语义同款; 恢复走 kResume + 新目标)
@@ -327,8 +323,8 @@ public:
 			applyScale(std::min(1.0, command.speed_rate));
 			impl_->target_ = t;
 			impl_->target_set_ = true;
-			break;
 		}
+		break;
 		case CommandType::kLinearServo:
 		{
 			// MOS setBody 兼容: 仅单轴 + metre 装配; values[0] = 绝对高度
@@ -347,11 +343,10 @@ public:
 			const JointSpec & sp = impl_->specs_[0];
 			h = std::max(sp.min, std::min(sp.max - kLinearMaxEps, h));
 			// rate 钳 [0,1]; **rate=0 = 零速保持** (原调用语义: 不除零, 不统一误拒)
-			const double rate = std::isfinite(command.speed_rate) ?
-				std::min(1.0, std::max(0.0, command.speed_rate)) : 0.0;
+			const double rate = std::isfinite(command.speed_rate) ? std::min(1.0, std::max(0.0, command.speed_rate)) : 0.0;
 			if (rate <= 0.0)
 			{
-				impl_->target_ = impl_->out_pos_;   // 保持当前位 (零速)
+				impl_->target_ = impl_->out_pos_; // 保持当前位 (零速)
 				impl_->target_set_ = false;
 				a.kind = AdmissionKind::kAccepted;
 				++impl_->command_epoch_;
@@ -360,8 +355,8 @@ public:
 			applyScale(rate);
 			impl_->target_[0] = h;
 			impl_->target_set_ = true;
-			break;
 		}
+		break;
 		case CommandType::kStop:
 			// 制动受理; 进入 kStopping 与完成回执 (echo 绑定发起事务号) 在 step
 			impl_->stop_requested_ = true;
@@ -369,7 +364,7 @@ public:
 		case CommandType::kResume:
 			if (impl_->state_ == RunState::kStopping)
 			{
-				a.reason = AdmissionReason::kSoftStop;   // 仍在停止过渡
+				a.reason = AdmissionReason::kSoftStop; // 仍在停止过渡
 				return a;
 			}
 			if (impl_->state_ == RunState::kHolding)
@@ -380,14 +375,14 @@ public:
 				impl_->target_set_ = false;
 				impl_->stop_requested_ = false;
 			}
-			break;   // 其余状态 kResume = 幂等接受
-		case CommandType::kDirectReference:  // Only the external adapter accepts interface references.
+			break;                          // 其余状态 kResume = 幂等接受
+		case CommandType::kDirectReference: // Only the external adapter accepts interface references.
 		default:
 			a.reason = AdmissionReason::kUnsupportedCmd;
 			return a;
 		}
 		a.kind = AdmissionKind::kAccepted;
-		++impl_->command_epoch_;   // 执行 epoch = 已受理命令/停止的所属代次
+		++impl_->command_epoch_; // 执行 epoch = 已受理命令/停止的所属代次
 		return a;
 	}
 
@@ -398,23 +393,24 @@ public:
 			return StepResult::kFault;
 		}
 		const std::size_t n = impl_->resources_.size();
-		if (output.refs.capacity < n || !output.refs.data) return StepResult::kFault;
+		if (output.refs.capacity < n || !output.refs.data)
+		{
+			return StepResult::kFault;
+		}
 		// ① 自身观测健康 (position 全资源有效且有限); 失效 + 运动中 → 受控停
 		bool obs_ok = input.observation.anchor_valid;
 		if (obs_ok)
 		{
 			for (std::size_t i = 0; i < n && obs_ok; ++i)
 			{
-				const ObservationField * p = findField(input.observation, impl_->bindings_,
-					impl_->resources_[i].c_str(), FieldKind::kPosition);
+				const ObservationField * p = findField(input.observation, impl_->bindings_, impl_->resources_[i].c_str(), FieldKind::kPosition);
 				if (p == nullptr || !p->valid || !std::isfinite(p->value))
 				{
 					obs_ok = false;
 				}
 			}
 		}
-		const bool obs_gap_stop = !obs_ok && impl_->state_ == RunState::kRunning &&
-			!impl_->obs_gap_stop_done_;
+		const bool obs_gap_stop = !obs_ok && impl_->state_ == RunState::kRunning && !impl_->obs_gap_stop_done_;
 		if (!obs_ok && !impl_->obs_gap_reported_)
 		{
 			emit(output, 2, 1, 0, "obs invalid");
@@ -423,7 +419,7 @@ public:
 		if (obs_ok)
 		{
 			impl_->obs_gap_reported_ = false;
-			impl_->obs_gap_stop_done_ = false;   // 新失效片段可再次触发受控停
+			impl_->obs_gap_stop_done_ = false; // 新失效片段可再次触发受控停
 		}
 		// ② 停止进入 (kStop 受理 / 观测失效受控停): 旧目标作废 → kStopping;
 		//    事务号绑定发起事务 (边沿登记; 兜底补绑, 与臂适配同款语义)
@@ -436,8 +432,7 @@ public:
 			impl_->target_set_ = true;
 			impl_->state_ = RunState::kStopping;
 			impl_->stop_requested_ = false;
-			if (impl_->prev_emit_state_ != RunState::kStopping &&
-				impl_->prev_emit_state_ != RunState::kHolding)
+			if (impl_->prev_emit_state_ != RunState::kStopping && impl_->prev_emit_state_ != RunState::kHolding)
 			{
 				impl_->stop_echo_pending_ = input.stop_transaction_id;
 			}
@@ -450,16 +445,14 @@ public:
 				// 内部失效停: 无宿主事务时以代次推进 + 事件交付, 不冒充 tx 回执
 				impl_->obs_gap_stop_done_ = true;
 				++impl_->command_epoch_;
-				emit(output, 5, 1, impl_->command_epoch_,
-					"obs loss: controlled stop; old target voided");
+				emit(output, 5, 1, impl_->command_epoch_, "obs loss: controlled stop; old target voided");
 			}
 		}
 		// ③ OTG 每拍推进 (点流语义: 有目标走向目标, 无目标保持当前位)
 		auto & tgt = impl_->scratch_target;
 		tgt = impl_->target_set_ ? impl_->target_ : impl_->out_pos_;
 		auto & out = impl_->scratch_output;
-		const bool otg_ok =
-			impl_->otg.update(tgt, out) == unistackbot_common::OtgStreamDyn::UpdateResult::Ok;
+		const bool otg_ok = impl_->otg.update(tgt, out) == unistackbot_common::OtgStreamDyn::UpdateResult::Ok;
 		if (otg_ok)
 		{
 			impl_->out_pos_ = out;
@@ -471,7 +464,7 @@ public:
 			impl_->state_ = RunState::kHolding;
 			if (impl_->stop_echo_pending_ == 0)
 			{
-				impl_->stop_echo_pending_ = input.stop_transaction_id;   // 轮询间隙兜底
+				impl_->stop_echo_pending_ = input.stop_transaction_id; // 轮询间隙兜底
 			}
 			if (impl_->stop_echo_pending_ != 0)
 			{
@@ -493,7 +486,7 @@ public:
 		}
 		if (impl_->state_ == RunState::kRunning && !moving)
 		{
-			impl_->state_ = RunState::kReady;   // 到达目标 = 静止待命 (目标保留不重放)
+			impl_->state_ = RunState::kReady; // 到达目标 = 静止待命 (目标保留不重放)
 		}
 		else if (impl_->state_ == RunState::kReady && impl_->target_set_)
 		{
@@ -513,15 +506,14 @@ public:
 		bool ref_changed = impl_->state_ != impl_->prev_emit_state_ || brake_complete_now;
 		for (std::size_t i = 0; i < n; ++i)
 		{
-			const double clamped = std::max(impl_->specs_[i].min,
-				std::min(impl_->specs_[i].max, impl_->out_pos_[i]));
+			const double clamped = std::max(impl_->specs_[i].min, std::min(impl_->specs_[i].max, impl_->out_pos_[i]));
 			if (std::fabs(clamped - impl_->last_ref_[i]) > kRefChangeEps)
 			{
 				ref_changed = true;
 			}
 			impl_->last_ref_[i] = clamped;
 			output.refs[i].resource_index = i;
-			output.refs[i].channel = 0;   // position
+			output.refs[i].channel = 0; // position
 			output.refs[i].element = 0;
 			output.refs[i].value = clamped;
 			output.refs[i].feedforward = false;
@@ -550,6 +542,10 @@ public:
 			output.state = AlgorithmState::kReady;
 			output.output_class = OutputClass::kNormal;
 			break;
+
+		default:
+			// No action for unhandled values.
+			break;
 		}
 		impl_->prev_emit_state_ = impl_->state_;
 		// ⑦ 信封: epoch = 已受理命令代次; 快照溯源; TTL
@@ -558,7 +554,14 @@ public:
 		output.used_freshest_sample_id = input.observation.freshest_sample_id;
 		output.generated_ns = nowNs();
 		output.valid_for_ns = static_cast<std::uint64_t>(2.0 * impl_->dt_s_ * 1e9);
-		return ref_changed ? StepResult::kNewReference : StepResult::kNoNewReference;
+		if (ref_changed)
+		{
+			return StepResult::kNewReference;
+		}
+		else
+		{
+			return StepResult::kNoNewReference;
+		}
 	}
 
 	[[nodiscard]] DeactivateResult deactivate(const DeactivateRequest & request) override
@@ -573,14 +576,13 @@ public:
 		if (request.allow_brake)
 		{
 			// 制动 = 确定性前滚至静止 (无线程; 预算内完成为准, 不冒充完成)
-			const auto deadline = std::chrono::steady_clock::now() +
-				std::chrono::nanoseconds(request.phase_deadline_ns);
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::nanoseconds(request.phase_deadline_ns);
 			auto & out = impl_->scratch_output;
 			bool at_rest = velocitiesAtRest();
 			while (!at_rest && std::chrono::steady_clock::now() < deadline)
 			{
 				auto & hold = impl_->scratch_target;
-				hold = impl_->out_pos_;   // 目标 = 当前位 → 制动
+				hold = impl_->out_pos_; // 目标 = 当前位 → 制动
 				(void)impl_->otg.update(hold, out);
 				impl_->out_pos_ = out;
 				at_rest = velocitiesAtRest();
@@ -590,8 +592,7 @@ public:
 				// 超预算保留所有权: 不析构不冒充, 宿主可再次停用
 				r.code = Status::kTimeout;
 				r.threads_stopped = false;
-				std::snprintf(r.detail, sizeof(r.detail),
-					"brake not settled within phase budget; ownership retained");
+				std::snprintf(r.detail, sizeof(r.detail), "brake not settled within phase budget; ownership retained");
 				return r;
 			}
 			r.brake_state_reported = true;
@@ -603,13 +604,19 @@ public:
 	}
 
 private:
-	static constexpr double kMinDtS = 0.001;    // 1kHz 上限拍频
-	static constexpr double kMaxDtS = 0.02;     // 50Hz 下限拍频
-	static constexpr double kLinearMaxEps = 1e-5;   // MOS setBody 半开上界 (0.5 → 0.49999)
-	static constexpr double kArriveEps = 1e-6;      // 到达/静止判定 (单位随装配)
-	static constexpr double kRefChangeEps = 1e-9;   // 参考变化判定 (量化以下 = 同帧)
+	static constexpr double kMinDtS = 0.001;      // 1kHz 上限拍频
+	static constexpr double kMaxDtS = 0.02;       // 50Hz 下限拍频
+	static constexpr double kLinearMaxEps = 1e-5; // MOS setBody 半开上界 (0.5 → 0.49999)
+	static constexpr double kArriveEps = 1e-6;    // 到达/静止判定 (单位随装配)
+	static constexpr double kRefChangeEps = 1e-9; // 参考变化判定 (量化以下 = 同帧)
 
-	enum class RunState : std::uint8_t { kReady = 0, kRunning, kStopping, kHolding };
+	enum class RunState : std::uint8_t
+	{
+		kReady = 0,
+		kRunning,
+		kStopping,
+		kHolding
+	};
 
 	struct JointSpec
 	{
@@ -624,18 +631,19 @@ private:
 	public:
 		std::unique_ptr<ResourceName[]> names;
 		AtomicGroup group{};
-		std::vector<double> scratch_target, scratch_output;
+		std::vector<double> scratch_target;
+		std::vector<double> scratch_output;
 		std::vector<std::string> resources_;
 		std::vector<JointSpec> specs_;
 		std::vector<ObservationBinding> bindings_;
 		unistackbot_common::OtgStreamDyn otg;
-		std::vector<double> base_v_;     // 速度上限基值 (rate 折算前)
-		double scale_ = 1.0;             // 当前生效速度折算 (limit_scale)
-		std::vector<double> out_pos_;    // 本拍输出参考
-		std::vector<double> last_ref_;   // 上一拍已发布参考 (新输出判定)
-		std::vector<double> target_;     // 最新目标 (作废后 = 保持位)
+		std::vector<double> base_v_;   // 速度上限基值 (rate 折算前)
+		double scale_ = 1.0;           // 当前生效速度折算 (limit_scale)
+		std::vector<double> out_pos_;  // 本拍输出参考
+		std::vector<double> last_ref_; // 上一拍已发布参考 (新输出判定)
+		std::vector<double> target_;   // 最新目标 (作废后 = 保持位)
 		bool target_set_{false};
-		bool stop_requested_{false};   // kStop 受理挂起 (step 进入 kStopping 时消费)
+		bool stop_requested_{false}; // kStop 受理挂起 (step 进入 kStopping 时消费)
 		RunState state_{RunState::kReady};
 		RunState prev_emit_state_{RunState::kReady};
 		std::uint64_t command_epoch_ = 0;
@@ -652,9 +660,8 @@ private:
 	};
 
 	// 机型资产装载: 逐关节单位/限位/速度上限 + OTG a/j (全部显式, 无默认)
-	[[nodiscard]] static bool loadJointSpecs(const char * path, const std::vector<std::string> & res,
-		std::vector<JointSpec> & specs, double & a_max, double & j_max, double & jump_max,
-		std::string & why)
+	[[nodiscard]] static bool
+	loadJointSpecs(const char * path, const std::vector<std::string> & res, std::vector<JointSpec> & specs, double & a_max, double & j_max, double & jump_max, std::string & why)
 	{
 		YAML::Node doc;
 		try
@@ -711,9 +718,7 @@ private:
 				why = "资源 '" + res[i] + "' 缺 min/max/max_velocity";
 				return false;
 			}
-			if (!std::isfinite(specs[i].min) || !std::isfinite(specs[i].max) ||
-				!(specs[i].min < specs[i].max) || !std::isfinite(specs[i].v_max) ||
-				specs[i].v_max <= 0.0)
+			if (!std::isfinite(specs[i].min) || !std::isfinite(specs[i].max) || !(specs[i].min < specs[i].max) || !std::isfinite(specs[i].v_max) || specs[i].v_max <= 0.0)
 			{
 				why = "资源 '" + res[i] + "' 限位/速度非法 (须 min<max, v>0)";
 				return false;
@@ -741,8 +746,7 @@ private:
 			why = "otg 限值读取失败 (须有限数值)";
 			return false;
 		}
-		if (!std::isfinite(a_max) || a_max <= 0.0 || !std::isfinite(j_max) || j_max <= 0.0 ||
-			!std::isfinite(jump_max) || jump_max < 0.0)
+		if (!std::isfinite(a_max) || a_max <= 0.0 || !std::isfinite(j_max) || j_max <= 0.0 || !std::isfinite(jump_max) || jump_max < 0.0)
 		{
 			why = "otg 限值非法 (须 a>0, j>0, jump>=0)";
 			return false;
@@ -753,8 +757,7 @@ private:
 	// 命名关节目标: 全资源逐名 (缺任一/越权资源/值非有限/值数不符 = false)
 	[[nodiscard]] bool namedTargets(const AlgorithmCommand & cmd, std::vector<double> & t) const
 	{
-		if (cmd.joint_targets.count == 0 || cmd.joint_targets.count != cmd.values.count ||
-			cmd.joint_targets.count != impl_->resources_.size() || !cmd.joint_targets.data || !cmd.values.data)
+		if (cmd.joint_targets.count == 0 || cmd.joint_targets.count != cmd.values.count || cmd.joint_targets.count != impl_->resources_.size() || !cmd.joint_targets.data || !cmd.values.data)
 		{
 			return false;
 		}
@@ -764,8 +767,7 @@ private:
 			std::size_t pos = cmd.joint_targets.count;
 			for (std::size_t k = 0; k < cmd.joint_targets.count; ++k)
 			{
-				if (std::strncmp(cmd.joint_targets[k], impl_->resources_[i].c_str(),
-					kMaxResourceName) == 0)
+				if (std::strncmp(cmd.joint_targets[k], impl_->resources_[i].c_str(), kMaxResourceName) == 0)
 				{
 					pos = k;
 					break;
@@ -773,7 +775,7 @@ private:
 			}
 			if (pos == cmd.joint_targets.count)
 			{
-				return false;   // 缺本实例资源 (装配/命令错配)
+				return false; // 缺本实例资源 (装配/命令错配)
 			}
 			if (!std::isfinite(cmd.values[pos]))
 			{
@@ -794,7 +796,7 @@ private:
 			}
 			if (!known)
 			{
-				return false;   // 越权资源 (本实例只认领自己的认领面)
+				return false; // 越权资源 (本实例只认领自己的认领面)
 			}
 		}
 		return true;
@@ -830,13 +832,11 @@ private:
 	}
 
 	// 观测定位 = fields[i]↔observation_bindings[i] 并行表 (臂适配同款口径)
-	static const ObservationField * findField(const ObservationView & view,
-		const std::vector<ObservationBinding> & bindings, const char * resource, FieldKind kind)
+	static const ObservationField * findField(const ObservationView & view, const std::vector<ObservationBinding> & bindings, const char * resource, FieldKind kind)
 	{
 		for (std::size_t i = 0; view.fields.data && i < view.fields.count && i < bindings.size(); ++i)
 		{
-			if (bindings[i].kind == kind &&
-				std::strncmp(bindings[i].resource, resource, kMaxResourceName) == 0)
+			if (bindings[i].kind == kind && std::strncmp(bindings[i].resource, resource, kMaxResourceName) == 0)
 			{
 				return &view.fields[i];
 			}
@@ -844,8 +844,7 @@ private:
 		return nullptr;
 	}
 
-	static void emit(CycleOutput & output, std::uint8_t code, std::uint8_t severity,
-		std::uint64_t subject_seq, const char * detail)
+	static void emit(CycleOutput & output, std::uint8_t code, std::uint8_t severity, std::uint64_t subject_seq, const char * detail)
 	{
 		if (!output.events.data || output.events.count >= output.events.capacity)
 		{
@@ -860,9 +859,7 @@ private:
 
 	static std::uint64_t nowNs()
 	{
-		return static_cast<std::uint64_t>(
-			std::chrono::duration_cast<std::chrono::nanoseconds>(
-				std::chrono::steady_clock::now().time_since_epoch()).count());
+		return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
 	}
 
 	static bool uuidZero(const Uuid & a)
@@ -880,6 +877,6 @@ private:
 	std::unique_ptr<Impl> impl_;
 };
 
-}  // namespace unistackbot_algorithm
+} // namespace unistackbot_algorithm
 
-#endif  // UNISTACKBOT_ALGORITHM_SOLVERS__CONTROL_PLUGINS__JOINT_POSITION_ADAPTER_HPP_
+#endif // UNISTACKBOT_ALGORITHM_SOLVERS__CONTROL_PLUGINS__JOINT_POSITION_ADAPTER_HPP_

@@ -1,12 +1,12 @@
 #ifndef UNISTACKBOT_SIM_CONTROL__SIM_BACKEND_FACTORY_HPP_
 #define UNISTACKBOT_SIM_CONTROL__SIM_BACKEND_FACTORY_HPP_
 
-#include <memory>
-#include <string>
-
 #include "unistackbot_sim_control/backend_kinematic.hpp"
 #include "unistackbot_sim_control/backend_threaded.hpp"
 #include "unistackbot_sim_control/sim_backend.hpp"
+
+#include <memory>
+#include <string>
 
 namespace unistackbot_sim_control
 {
@@ -31,5 +31,5 @@ namespace unistackbot_sim_control
 	return nullptr;
 }
 
-}  // namespace unistackbot_sim_control
-#endif  // UNISTACKBOT_SIM_CONTROL__SIM_BACKEND_FACTORY_HPP_
+} // namespace unistackbot_sim_control
+#endif // UNISTACKBOT_SIM_CONTROL__SIM_BACKEND_FACTORY_HPP_

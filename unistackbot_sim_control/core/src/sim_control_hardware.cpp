@@ -1,3 +1,5 @@
+#include "ulog/ulog.hpp"
+#include "unistackbot_sim_control/sim_backend_factory.hpp"
 #include "unistackbot_sim_control/sim_control_hardware.hpp"
 
 #include <algorithm>
@@ -5,22 +7,20 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <unordered_map>
 
 #include "hardware_interface/types/hardware_interface_type_values.hpp"
-#include "ulog/ulog.hpp"
 #include "rclcpp/rclcpp.hpp"
-#include "unistackbot_sim_control/sim_backend_factory.hpp"
 
 namespace unistackbot_sim_control
 {
 
-
 namespace
 {
 
-constexpr double kDefaultMaxVelocity = 5.0;   // 未声明 max_velocity 时的最终执行器速度上限 (关节上限见 sim_command_queue.hpp 的 kMaxJoints)
+constexpr double kDefaultMaxVelocity = 5.0; // 未声明 max_velocity 时的最终执行器速度上限 (关节上限见 sim_command_queue.hpp 的 kMaxJoints)
 
 // 边界兜底: std::stod 会抛 (invalid_argument/out_of_range), 在此接住并翻译成返回值
 // —— 我们的代码不抛, 只接系统明确会抛的 (规范 27)
@@ -30,7 +30,7 @@ constexpr double kDefaultMaxVelocity = 5.0;   // 未声明 max_velocity 时的�
 	{
 		size_t consumed = 0;
 		out = std::stod(text, &consumed);
-		return consumed == text.size();   // "1.5abc" 只消费一半, 判为非法
+		return consumed == text.size(); // "1.5abc" 只消费一半, 判为非法
 	}
 	catch (const std::exception &)
 	{
@@ -68,7 +68,7 @@ void dumpHardwareInfo(const hardware_interface::HardwareInfo & info)
 	ULOG_INFO("===== HardwareInfo dump end =====");
 }
 
-}  // namespace
+} // namespace
 
 hardware_interface::CallbackReturn SimControlHardware::on_init(const hardware_interface::HardwareInfo & info)
 {
@@ -80,13 +80,14 @@ hardware_interface::CallbackReturn SimControlHardware::on_init(const hardware_in
 
 	// ulog 接入: 终端 sink (launch 捕获 stdout); 可选文件 sink 经 <param name="ulog_file">
 	unistackbot_common::ulog_config ulog_cfg;
-	ulog_cfg.console = true; // 终端 sink 开关
+	ulog_cfg.console = true;                               // 终端 sink 开关
 	ulog_cfg.level = unistackbot_common::ulog_level::info; // 默认日志等级
 	if (info_.hardware_parameters.count("ulog_file"))
 	{
 		ulog_cfg.file_path = info_.hardware_parameters.at("ulog_file").c_str();
 	}
-	unistackbot_common::ulog_init(ulog_cfg);
+	unistackbot_common::ULogSession log_session;
+	log_session.start(ulog_cfg);
 
 	ULOG_INFO("SimControlHardware on_init: %zu joints", info_.joints.size());
 	dumpHardwareInfo(info_); // 打印所有的信息
@@ -133,7 +134,7 @@ hardware_interface::CallbackReturn SimControlHardware::on_init(const hardware_in
 		if (has)
 		{
 			state_position_[i] = init;
-			cmd_position_[i] = init;   // 命令锚同位 (激活即保持)
+			cmd_position_[i] = init; // 命令锚同位 (激活即保持)
 			ULOG_INFO("SimControlHardware: joint[%zu] initial_value=%.4f", i, init);
 		}
 	}
@@ -170,31 +171,69 @@ hardware_interface::CallbackReturn SimControlHardware::on_init(const hardware_in
 		}
 
 		auto & meta = joints_[i];
-		if (!std::isfinite(meta.min) || !std::isfinite(meta.max) || meta.min > meta.max ||
-			!std::isfinite(meta.max_velocity) || meta.max_velocity < 0) return hardware_interface::CallbackReturn::ERROR;
+		if (!std::isfinite(meta.min) || !std::isfinite(meta.max) || meta.min > meta.max || !std::isfinite(meta.max_velocity) || meta.max_velocity < 0)
+		{
+			return hardware_interface::CallbackReturn::ERROR;
+		}
 		meta.has_command = !joint.command_interfaces.empty();
-		if (joint.parameters.count("motion")) {
+		if (joint.parameters.count("motion"))
+		{
 			const auto & value = joint.parameters.at("motion");
-			if (value != "true" && value != "false") return hardware_interface::CallbackReturn::ERROR;
+			if (value != "true" && value != "false")
+			{
+				return hardware_interface::CallbackReturn::ERROR;
+			}
 			meta.motion = value == "true";
 		}
-		auto parse = [&](Gain & g, const char * key, const char * cap) {
+		auto parse = [&](Gain & g, const char * key, const char * cap)
+		{
 			const auto & p = joint.parameters;
-			if (p.count(key) && !toDouble(p.at(key), g.safe)) return false;
-			if (p.count(cap) && (!toDouble(p.at(cap), g.limit) || !std::isfinite(g.limit) || g.limit < 0)) return false;
+			if (p.count(key) && !toDouble(p.at(key), g.safe))
+			{
+				return false;
+			}
+			if (p.count(cap) && (!toDouble(p.at(cap), g.limit) || !std::isfinite(g.limit) || g.limit < 0))
+			{
+				return false;
+			}
 			g.reset();
 			return g.accepts(g.safe);
 		};
 		if (!parse(stiffness_[i], "kp", "max_kp") || !parse(damping_[i], "kd", "max_kd"))
+		{
 			return hardware_interface::CallbackReturn::ERROR;
-		for (const auto & ci : joint.command_interfaces) {
-			if (std::count_if(joint.command_interfaces.begin(), joint.command_interfaces.end(),
-				[&](const auto & c){return c.name == ci.name;}) > 1) return hardware_interface::CallbackReturn::ERROR;
-			if (ci.name == "stiffness" && (!meta.motion || stiffness_[i].limit > 0)) continue;
-			if (ci.name == "damping" && (!meta.motion || damping_[i].limit > 0)) continue;
-			if (ci.name == "position") meta.position_command = true;
-			else if (ci.name == "velocity") meta.velocity_command = true;
-			else if (ci.name != "effort") return hardware_interface::CallbackReturn::ERROR;
+		}
+		for (const auto & ci : joint.command_interfaces)
+		{
+			if (std::count_if(
+					joint.command_interfaces.begin(), joint.command_interfaces.end(),
+					[&](const auto & c)
+					{
+						return c.name == ci.name;
+					}) > 1)
+			{
+				return hardware_interface::CallbackReturn::ERROR;
+			}
+			if (ci.name == "stiffness" && (!meta.motion || stiffness_[i].limit > 0))
+			{
+				continue;
+			}
+			if (ci.name == "damping" && (!meta.motion || damping_[i].limit > 0))
+			{
+				continue;
+			}
+			if (ci.name == "position")
+			{
+				meta.position_command = true;
+			}
+			else if (ci.name == "velocity")
+			{
+				meta.velocity_command = true;
+			}
+			else if (ci.name != "effort")
+			{
+				return hardware_interface::CallbackReturn::ERROR;
+			}
 		}
 
 		bool has_position = false;
@@ -204,8 +243,9 @@ hardware_interface::CallbackReturn SimControlHardware::on_init(const hardware_in
 			{
 				has_position = true;
 			}
-			else if (si.name != hardware_interface::HW_IF_VELOCITY && si.name != hardware_interface::HW_IF_EFFORT &&
-				si.name != "stiffness" && si.name != "damping" && si.name != "feedback_valid" && si.name != "feedback_stamp_hi" && si.name != "feedback_stamp_lo")
+			else if (
+				si.name != hardware_interface::HW_IF_VELOCITY && si.name != hardware_interface::HW_IF_EFFORT && si.name != "stiffness" && si.name != "damping" && si.name != "feedback_valid" &&
+				si.name != "feedback_stamp_hi" && si.name != "feedback_stamp_lo")
 			{
 				ULOG_ERROR("Joint '%s' declares unsupported state interface '%s'", joint.name.c_str(), si.name.c_str());
 				return hardware_interface::CallbackReturn::ERROR;
@@ -226,20 +266,35 @@ hardware_interface::CallbackReturn SimControlHardware::on_init(const hardware_in
 	fresh_.assign(joint_count, true);
 	feedback_valid_.assign(joint_count, 1);
 	feedback_stamp_.assign(joint_count, {});
-	auto init_delay = [&](const char * name, Delay & delay) {
+	auto init_delay = [&](const char * name, Delay & delay)
+	{
 		auto param = info_.hardware_parameters.find(name);
-		if (param == info_.hardware_parameters.end()) return true;
+		if (param == info_.hardware_parameters.end())
+		{
+			return true;
+		}
 		const auto & value = param->second;
 		std::size_t cycles{};
 		auto end = value.data() + value.size();
 		auto parsed = std::from_chars(value.data(), end, cycles);
-		if (parsed.ec != std::errc{} || parsed.ptr != end) return false;
-		try { delay.slots.assign(cycles, std::vector<Sample>(joint_count)); }
-		catch (const std::exception &) { return false; }
+		if (parsed.ec != std::errc{} || parsed.ptr != end)
+		{
+			return false;
+		}
+		try
+		{
+			delay.slots.assign(cycles, std::vector<Sample>(joint_count));
+		}
+		catch (const std::exception &)
+		{
+			return false;
+		}
 		return true;
 	};
 	if (!init_delay("cmd_delay_cycles", cmd_delay_) || !init_delay("state_delay_cycles", state_delay_))
+	{
 		return hardware_interface::CallbackReturn::ERROR;
+	}
 
 	// 第二遍: mimic 关系解析
 	for (size_t i = 0; i < joint_count; ++i)
@@ -291,6 +346,8 @@ hardware_interface::CallbackReturn SimControlHardware::on_init(const hardware_in
 		return hardware_interface::CallbackReturn::ERROR;
 	}
 	ULOG_INFO("Backend '%s' ready (%s)", backend_name.c_str(), message.c_str());
+	// Initialization errors release locally. A successful ROS lifecycle pairs this with on_shutdown.
+	log_session.release();
 
 	return hardware_interface::CallbackReturn::SUCCESS;
 }
@@ -315,8 +372,9 @@ std::vector<hardware_interface::StateInterface> SimControlHardware::export_state
 				interfaces.emplace_back(info_.joints[i].name, si.name, &observed_velocity_[i]);
 			}
 			else if (si.name == "stiffness" || si.name == "damping")
-				interfaces.emplace_back(info_.joints[i].name, si.name,
-					si.name == "stiffness" ? &stiffness_[i].observed : &damping_[i].observed);
+			{
+				interfaces.emplace_back(info_.joints[i].name, si.name, si.name == "stiffness" ? &stiffness_[i].observed : &damping_[i].observed);
+			}
 			else if (si.name == hardware_interface::HW_IF_EFFORT)
 			{
 				interfaces.emplace_back(info_.joints[i].name, si.name, &observed_effort_[i]);
@@ -332,13 +390,25 @@ std::vector<hardware_interface::CommandInterface> SimControlHardware::export_com
 	interfaces.reserve(cmd_position_.size());
 	for (size_t i = 0; i < cmd_position_.size(); ++i)
 	{
-		for (const auto & ci : info_.joints[i].command_interfaces) {
-			if (ci.name == "stiffness" || ci.name == "damping") {
-				interfaces.emplace_back(info_.joints[i].name, ci.name,
-					ci.name == "stiffness" ? &stiffness_[i].command : &damping_[i].command);
+		for (const auto & ci : info_.joints[i].command_interfaces)
+		{
+			if (ci.name == "stiffness" || ci.name == "damping")
+			{
+				interfaces.emplace_back(info_.joints[i].name, ci.name, ci.name == "stiffness" ? &stiffness_[i].command : &damping_[i].command);
 				continue;
 			}
-			auto & buffer = ci.name == "position" ? cmd_position_ : ci.name == "velocity" ? cmd_velocity_ : cmd_effort_;
+			auto & buffer = [&]() -> auto &
+			{
+				if (ci.name == "position")
+				{
+					return cmd_position_;
+				}
+				if (ci.name == "velocity")
+				{
+					return cmd_velocity_;
+				}
+				return cmd_effort_;
+			}();
 			interfaces.emplace_back(info_.joints[i].name, ci.name, &buffer[i]);
 		}
 	}
@@ -349,7 +419,9 @@ hardware_interface::CallbackReturn SimControlHardware::on_configure(const rclcpp
 {
 	// /sim_control 服务: 独立节点 + 独立 executor 线程 (非实时)
 	service_node_ = rclcpp::Node::make_shared("sim_control");
-	server_ = std::make_unique<SimControlServer>(service_node_, [this](const SimCommand & cmd, std::string & message)
+	server_ = std::make_unique<SimControlServer>(
+		service_node_,
+		[this](const SimCommand & cmd, std::string & message)
 		{
 			return enqueueSink(cmd, message);
 		},
@@ -357,20 +429,37 @@ hardware_interface::CallbackReturn SimControlHardware::on_configure(const rclcpp
 		{
 			return validateSetState(names, positions, velocities, command, message);
 		});
-	feedback_service_ = service_node_->create_service<srv::SetFeedbackValid>("/sim_control/set_feedback_valid",
-		[this](srv::SetFeedbackValid::Request::SharedPtr req, srv::SetFeedbackValid::Response::SharedPtr res) {
-			if (req->joint_names.empty() || req->joint_names.size() != req->valid.size()) {
-				res->message = "expected parallel, nonempty joint_names and valid"; return;
+	feedback_service_ = service_node_->create_service<srv::SetFeedbackValid>(
+		"/sim_control/set_feedback_valid",
+		[this](srv::SetFeedbackValid::Request::SharedPtr req, srv::SetFeedbackValid::Response::SharedPtr res)
+		{
+			if (req->joint_names.empty() || req->joint_names.size() != req->valid.size())
+			{
+				res->message = "expected parallel, nonempty joint_names and valid";
+				return;
 			}
 			SimCommand command{};
 			command.type = SimCmdType::SET_VALID;
 			command.count = joints_.size();
-			for (std::size_t k = 0; k < req->joint_names.size(); ++k) {
-				auto it = std::find_if(joints_.begin(), joints_.end(),
-					[&](const JointMeta & j) { return j.name == req->joint_names[k]; });
-				if (it == joints_.end()) { res->message = "unknown joint"; return; }
+			for (std::size_t k = 0; k < req->joint_names.size(); ++k)
+			{
+				auto it = std::find_if(
+					joints_.begin(), joints_.end(),
+					[&](const JointMeta & j)
+					{
+						return j.name == req->joint_names[k];
+					});
+				if (it == joints_.end())
+				{
+					res->message = "unknown joint";
+					return;
+				}
 				auto i = it - joints_.begin();
-				if (command.mask[i]) { res->message = "duplicate joint"; return; }
+				if (command.mask[i])
+				{
+					res->message = "duplicate joint";
+					return;
+				}
 				command.mask[i] = 1;
 				command.positions[i] = req->valid[k];
 			}
@@ -379,13 +468,14 @@ hardware_interface::CallbackReturn SimControlHardware::on_configure(const rclcpp
 	service_executor_ = std::make_shared<rclcpp::executors::SingleThreadedExecutor>();
 	service_executor_->add_node(service_node_);
 	service_running_ = true;
-	service_thread_ = std::thread([this]()
-	{
-		while (service_running_.load() && rclcpp::ok())
+	service_thread_ = std::thread(
+		[this]()
 		{
-			service_executor_->spin_once(std::chrono::milliseconds(50));
-		}
-	});
+			while (service_running_.load() && rclcpp::ok())
+			{
+				service_executor_->spin_once(std::chrono::milliseconds(50));
+			}
+		});
 
 	ULOG_INFO("/sim_control services started");
 	return hardware_interface::CallbackReturn::SUCCESS;
@@ -421,14 +511,19 @@ hardware_interface::CallbackReturn SimControlHardware::on_activate(const rclcpp_
 	// 防线 arm (阶段0a): 基准 = 当前接口值; 真机驱动重写此处时先 read 再 cmd=state 再 arm
 	anchor_ = target_ = state_position_;
 	std::copy(anchor_.begin(), anchor_.end(), cmd_position_.begin());
-	const std::uint64_t stamp = std::chrono::duration_cast<std::chrono::nanoseconds>(
-		std::chrono::steady_clock::now().time_since_epoch()).count();
-	for (std::size_t i = 0; i < joints_.size(); ++i) {
+	const std::uint64_t stamp = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	for (std::size_t i = 0; i < joints_.size(); ++i)
+	{
 		cmd_velocity_[i] = cmd_effort_[i] = 0;
 		stiffness_[i].reset();
 		damping_[i].reset();
 		for (auto * delay : {&cmd_delay_, &state_delay_})
-			for (auto & slot : delay->slots) slot[i] = {anchor_[i], 0, 0, stamp, stiffness_[i].safe, damping_[i].safe};
+		{
+			for (auto & slot : delay->slots)
+			{
+				slot[i] = {anchor_[i], 0, 0, stamp, stiffness_[i].safe, damping_[i].safe};
+			}
+		}
 	}
 	last_cmd_ = cmd_position_;
 	last_state_ = state_position_;
@@ -441,7 +536,7 @@ hardware_interface::CallbackReturn SimControlHardware::on_deactivate(const rclcp
 {
 	// 后端生命周期转发: 异步后端在此停 plant (有界 join)
 	deactivateBackend();
-	guard_armed_ = false;   // 防线解除 (重激活重新 arm 建基准)
+	guard_armed_ = false; // 防线解除 (重激活重新 arm 建基准)
 	// 默认语义: 停用后接口收回、RT 循环停止, 命令数组保持最后值 (无人再消化)
 	ULOG_INFO("SimControlHardware deactivated (ACTIVE -> INACTIVE), RT loop stopped");
 	return hardware_interface::CallbackReturn::SUCCESS;
@@ -458,8 +553,8 @@ hardware_interface::CallbackReturn SimControlHardware::on_shutdown(const rclcpp_
 {
 	stopServices();
 	// ulog 对接: on_init 时开启的日志系统在此关停 (排空+落盘+关文件)
-	unistackbot_common::ulog_shutdown();
 	ULOG_INFO("/sim_control services stopped (shutdown)");
+	unistackbot_common::ulog_shutdown();
 	return hardware_interface::CallbackReturn::SUCCESS;
 }
 
@@ -502,63 +597,68 @@ void SimControlHardware::drainCommands()
 	{
 		switch (cmd.type)
 		{
-			case SimCmdType::RESET:
+		case SimCmdType::RESET:
+		{
+			for (size_t i = 0; i < joints_.size(); ++i)
 			{
-				for (size_t i = 0; i < joints_.size(); ++i)
+				if (joints_[i].is_mimic())
 				{
-					if (joints_[i].is_mimic())
-					{
-						continue;
-					}
-					state_position_[i] = 0.0;
-					state_velocity_[i] = 0.0;
+					continue;
 				}
-				// 回零: 先直写下发 plant (异步后端; 同步后端 = 空操作), 再同步 mimic 派生量。
-				// 顺序不可反: 异步后端的 step 会取旧快照回写宿主数组, 但 plant 侧 override 已入队,
-				// 下一拍快照即恢复正确值 (瞬移在 1~2 个宿主周期内生效)
-				stateBackend();
-				stepBackend(0.0, false);
+				state_position_[i] = 0.0;
+				state_velocity_[i] = 0.0;
 			}
-			break;
-			case SimCmdType::SET_STATE:
+			// 回零: 先直写下发 plant (异步后端; 同步后端 = 空操作), 再同步 mimic 派生量。
+			// 顺序不可反: 异步后端的 step 会取旧快照回写宿主数组, 但 plant 侧 override 已入队,
+			// 下一拍快照即恢复正确值 (瞬移在 1~2 个宿主周期内生效)
+			stateBackend();
+			stepBackend(0.0, false);
+		}
+		break;
+		case SimCmdType::SET_STATE:
+		{
+			for (uint32_t k = 0; k < cmd.count && k < kMaxJoints; ++k)
 			{
-				for (uint32_t k = 0; k < cmd.count && k < kMaxJoints; ++k)
+				if (cmd.mask[k] != 0)
 				{
-					if (cmd.mask[k] != 0)
-					{
-						state_position_[k] = cmd.positions[k];
-						state_velocity_[k] = cmd.velocities[k];
-					}
+					state_position_[k] = cmd.positions[k];
+					state_velocity_[k] = cmd.velocities[k];
 				}
-				// 瞬移: 先直写下发 plant (异步后端; 同步后端 = 空操作), 再同步 mimic 派生量 (顺序同 RESET)
-				stateBackend();
-				stepBackend(0.0, false);
 			}
-			break;
-			case SimCmdType::SET_VALID:
-				for (std::size_t i = 0; i < cmd.count; ++i)
-					if (cmd.mask[i]) fresh_[i] = cmd.positions[i] != 0;
-				break;
-			case SimCmdType::PAUSE:
+			// 瞬移: 先直写下发 plant (异步后端; 同步后端 = 空操作), 再同步 mimic 派生量 (顺序同 RESET)
+			stateBackend();
+			stepBackend(0.0, false);
+		}
+		break;
+		case SimCmdType::SET_VALID:
+			for (std::size_t i = 0; i < cmd.count; ++i)
 			{
-				paused_.store(true);
+				if (cmd.mask[i])
+				{
+					fresh_[i] = cmd.positions[i] != 0;
+				}
 			}
 			break;
-			case SimCmdType::RESUME:
-			{
-				paused_.store(false);
-			}
-			break;
-			case SimCmdType::STEP:
-			{
-				step_requests_.fetch_add(1);
-			}
-			break;
-			default:
-			{
-				// 未处理的命令类型 (枚举值已全覆盖, 此分支不可达)
-			}
-			break;
+		case SimCmdType::PAUSE:
+		{
+			paused_.store(true);
+		}
+		break;
+		case SimCmdType::RESUME:
+		{
+			paused_.store(false);
+		}
+		break;
+		case SimCmdType::STEP:
+		{
+			step_requests_.fetch_add(1);
+		}
+		break;
+		default:
+		{
+			// 未处理的命令类型 (枚举值已全覆盖, 此分支不可达)
+		}
+		break;
 		}
 	}
 }
@@ -573,11 +673,11 @@ hardware_interface::return_type SimControlHardware::read(const rclcpp::Time & /*
 	{
 		if (step_requests_.load() > 0)
 		{
-			step_requests_.fetch_sub(1);   // 消费一次单步请求
+			step_requests_.fetch_sub(1); // 消费一次单步请求
 		}
 		else
 		{
-			integrate = false;        // 冻结 (mimic 仍按源推导)
+			integrate = false; // 冻结 (mimic 仍按源推导)
 		}
 	}
 
@@ -605,9 +705,9 @@ hardware_interface::return_type SimControlHardware::read(const rclcpp::Time & /*
 			ULOG_WARN("read 防线: 状态非有限, 已保持上一拍 (nonfinite=%lu)", static_cast<unsigned long>(fault_state_nonfinite_));
 		}
 	}
-	const std::uint64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
-		std::chrono::steady_clock::now().time_since_epoch()).count();
-	for (std::size_t i = 0; i < joints_.size(); ++i) {
+	const std::uint64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	for (std::size_t i = 0; i < joints_.size(); ++i)
+	{
 		auto sample = state_delay_.exchange(i, {state_position_[i], state_velocity_[i], state_effort_[i], now, stiffness_[i].applied, damping_[i].applied});
 		stiffness_[i].observed = sample.kp;
 		damping_[i].observed = sample.kd;
@@ -615,7 +715,10 @@ hardware_interface::return_type SimControlHardware::read(const rclcpp::Time & /*
 		observed_velocity_[i] = sample.velocity;
 		observed_effort_[i] = sample.effort;
 		feedback_valid_[i] = fresh_[i];
-		if (fresh_[i]) feedback_stamp_[i] = unistackbot_common::encodeUint64(sample.stamp);
+		if (fresh_[i])
+		{
+			feedback_stamp_[i] = unistackbot_common::encodeUint64(sample.stamp);
+		}
 	}
 	state_delay_.advance();
 	return hardware_interface::return_type::OK;
@@ -634,12 +737,12 @@ hardware_interface::return_type SimControlHardware::write(const rclcpp::Time & /
 		{
 			if (joints_[i].is_mimic())
 			{
-				continue;   // mimic 命令由源关节派生, 不独立设门
+				continue; // mimic 命令由源关节派生, 不独立设门
 			}
-			auto cmd = cmd_delay_.exchange(i, {cmd_position_[i], cmd_velocity_[i], cmd_effort_[i], 0,
-				stiffness_[i].command, damping_[i].command});
+			auto cmd = cmd_delay_.exchange(i, {cmd_position_[i], cmd_velocity_[i], cmd_effort_[i], 0, stiffness_[i].command, damping_[i].command});
 			const bool valid = stiffness_[i].accepts(cmd.kp) && damping_[i].accepts(cmd.kd);
-			if (!valid) {
+			if (!valid)
+			{
 				cmd.position = state_position_[i];
 				cmd.velocity = cmd.effort = 0;
 				++fault_cmd_clamped_;
@@ -650,7 +753,8 @@ hardware_interface::return_type SimControlHardware::write(const rclcpp::Time & /
 			const auto & joint = joints_[i];
 			state_effort_[i] = joint.motion && std::isfinite(cmd.effort) ? cmd.effort : 0;
 			double c = joint.motion ? cmd.position : anchor_[i];
-			if (joint.motion && !joint.position_command) {
+			if (joint.motion && !joint.position_command)
+			{
 				const double v = joint.velocity_command && std::isfinite(cmd.velocity) ? cmd.velocity : 0;
 				c = state_position_[i] + std::clamp(v, -joint.max_velocity, joint.max_velocity) * dt;
 			}
@@ -703,8 +807,8 @@ hardware_interface::return_type SimControlHardware::write(const rclcpp::Time & /
 	return hardware_interface::return_type::OK;
 }
 
-bool SimControlHardware::validateSetState(const std::vector<std::string> & names, const std::vector<double> & positions,
-	const std::vector<double> & velocities, SimCommand & command, std::string & message)
+bool SimControlHardware::validateSetState(
+	const std::vector<std::string> & names, const std::vector<double> & positions, const std::vector<double> & velocities, SimCommand & command, std::string & message)
 {
 	if (names.empty())
 	{
@@ -743,8 +847,7 @@ bool SimControlHardware::validateSetState(const std::vector<std::string> & names
 		}
 		if (positions[k] < joint.min || positions[k] > joint.max)
 		{
-			message = "position for '" + names[k] + "' out of limits [" +
-				std::to_string(joint.min) + ", " + std::to_string(joint.max) + "]";
+			message = "position for '" + names[k] + "' out of limits [" + std::to_string(joint.min) + ", " + std::to_string(joint.max) + "]";
 			return false;
 		}
 		command.mask[it->second] = 1;
@@ -764,7 +867,7 @@ bool SimControlHardware::enqueueSink(const SimCommand & cmd, std::string & messa
 	return true;
 }
 
-}  // namespace unistackbot_sim_control
+} // namespace unistackbot_sim_control
 
 #include "pluginlib/class_list_macros.hpp"
 PLUGINLIB_EXPORT_CLASS(unistackbot_sim_control::SimControlHardware, hardware_interface::SystemInterface)

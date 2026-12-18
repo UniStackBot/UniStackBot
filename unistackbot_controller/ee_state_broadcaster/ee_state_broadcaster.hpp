@@ -1,6 +1,9 @@
 #ifndef UNISTACKBOT_CONTROLLER__EE_STATE_BROADCASTER_HPP_
 #define UNISTACKBOT_CONTROLLER__EE_STATE_BROADCASTER_HPP_
 
+#include "ulog/ulog.hpp"
+#include "urdf_fk/urdf_fk.hpp"
+
 #include <memory>
 #include <string>
 #include <vector>
@@ -8,8 +11,6 @@
 #include "controller_interface/controller_interface.hpp"
 #include "geometry_msgs/msg/pose_stamped.hpp"
 #include "realtime_tools/realtime_publisher.hpp"
-
-#include "urdf_fk/urdf_fk.hpp"
 
 using unistackbot_algorithm::UrdfFk;
 
@@ -42,16 +43,16 @@ public:
 	[[nodiscard]] controller_interface::CallbackReturn on_deactivate(const rclcpp_lifecycle::State & previous_state) override;
 	[[nodiscard]] controller_interface::CallbackReturn on_cleanup(const rclcpp_lifecycle::State & previous_state) override;
 
-	[[nodiscard]] controller_interface::InterfaceConfiguration command_interface_configuration()
-	const override;
-	[[nodiscard]] controller_interface::InterfaceConfiguration state_interface_configuration()
-	const override;
+	[[nodiscard]] controller_interface::InterfaceConfiguration command_interface_configuration() const override;
+	[[nodiscard]] controller_interface::InterfaceConfiguration state_interface_configuration() const override;
 
 	controller_interface::return_type update(const rclcpp::Time & time, const rclcpp::Duration & period) override;
 
 private:
+	unistackbot_common::ULogSession log_session_;
 	// 参数 (on_init 声明)
-	std::string base_link_, tip_link_;
+	std::string base_link_;
+	std::string tip_link_;
 	double publish_hz_{50.0};
 
 	// FK (update 线程私有; KDL 有状态暂存, 实例不跨线程 —— urdf_fk.hpp 契约)
@@ -63,15 +64,17 @@ private:
 	// RT 发布 (trylock, 50Hz 时间节流)
 	std::shared_ptr<realtime_tools::RealtimePublisher<geometry_msgs::msg::PoseStamped>> pub_;
 	rclcpp::Time last_pub_{0, 0, RCL_ROS_TIME};
-	bool health_enabled_{false};   // D2 (EEB 批): 健康门控 (publish_feedback_health 参数, 默认关)
+	bool health_enabled_{false}; // D2 (EEB 批): 健康门控 (publish_feedback_health 参数, 默认关)
 	// D2-R6: 按名映射 (激活期定址) + 源时间缓存 (update 提交)
-	std::vector<std::size_t> pos_idx_;    // FK 链序 → state_interfaces_ 下标
-	std::vector<std::size_t> valid_idx_;  // 同上 (feedback_valid)
-	std::vector<std::size_t> stamp_idx_, low_idx_;  // 同上 (feedback_stamp_hi/lo)
+	std::vector<std::size_t> pos_idx_;   // FK 链序 → state_interfaces_ 下标
+	std::vector<std::size_t> valid_idx_; // 同上 (feedback_valid)
+	std::vector<std::size_t> stamp_idx_;
+	std::vector<std::size_t> low_idx_; // 同上 (feedback_stamp_hi/lo)
 	std::vector<double> positions_;
 	bool published_{false};
-	std::vector<std::uint64_t> stamps_, last_stamp_;      // 源时间缓存 (成功发布后提交; 全部未变→不发新 FK)
+	std::vector<std::uint64_t> stamps_;
+	std::vector<std::uint64_t> last_stamp_; // 源时间缓存 (成功发布后提交; 全部未变→不发新 FK)
 };
 
-}  // namespace unistackbot_controller
-#endif  // UNISTACKBOT_CONTROLLER__EE_STATE_BROADCASTER_HPP_
+} // namespace unistackbot_controller
+#endif // UNISTACKBOT_CONTROLLER__EE_STATE_BROADCASTER_HPP_

@@ -1,37 +1,41 @@
-#include "unistackbot_robot_system/robot_system.hpp"
-
-#include <algorithm>
-#include <chrono>
-#include <charconv>
-#include <cmath>
-#include <thread>
-#include <map>
-#include <unordered_set>
-
-#include <yaml-cpp/yaml.h>
-
-#include "pluginlib/class_list_macros.hpp"
-#include "rclcpp/logging.hpp"
 #include "ulog/ulog.hpp"
 #include "unistackbot_bus/master_factory.hpp"
+#include "unistackbot_canfd/canfd_master.hpp"
+#include "unistackbot_robot_system/robot_system.hpp"
+#include "unistackbot_serial/serial_master.hpp"
 #include "unistackbot_statemachine/neutral_state.hpp"
 #include "unistackbot_udp_board/udp_master.hpp"
-#include "unistackbot_serial/serial_master.hpp"
-#include "unistackbot_canfd/canfd_master.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <map>
+#include <memory>
+#include <thread>
+#include <unordered_set>
+
+#include "pluginlib/class_list_macros.hpp"
+#include <yaml-cpp/yaml.h>
 
 namespace unistackbot_robot_system
 {
 
-static auto & logger() { static auto lg = rclcpp::get_logger("robot_system"); return lg; }
-
-// RT writers only enqueue throttled messages. ROS logging runs at lifecycle boundaries.
-RobotSystem::GainLog::GainLog() { unistackbot_common::ulog_init({}); }
-RobotSystem::GainLog::~GainLog() { unistackbot_common::ulog_shutdown(); }
+// Keep one writer reference for this hardware component.
+RobotSystem::GainLog::GainLog()
+{
+	unistackbot_common::ulog_init_console();
+}
+RobotSystem::GainLog::~GainLog()
+{
+	unistackbot_common::ulog_shutdown();
+}
 
 void RobotSystem::registerKnownBuses()
 {
 	// 组合根注册表 (加总线 = 加一行; 各包自注册幂等)
-	static const bool done = []() {
+	static const bool done = []()
+	{
 		(void)unistackbot_udp_board::UdpMaster::registerToMasterFactory();
 		(void)unistackbot_serial::registerToMasterFactory();
 		(void)unistackbot_canfd::registerToMasterFactory();
@@ -42,22 +46,31 @@ void RobotSystem::registerKnownBuses()
 
 namespace
 {
-bool readNumber(const std::unordered_map<std::string, std::string> & params,
-	const char * key, double & value)
+bool readNumber(const std::unordered_map<std::string, std::string> & params, const char * key, double & value)
 {
 	const auto it = params.find(key);
-	if (it == params.end()) return true;
+	if (it == params.end())
+	{
+		return true;
+	}
 	const auto & text = it->second;
 	const auto end = text.data() + text.size();
 	const auto result = std::from_chars(text.data(), end, value);
-	if (result.ec == std::errc{} && result.ptr == end && std::isfinite(value)) return true;
-	RCLCPP_ERROR(logger(), "invalid %s=%s", key, text.c_str());
+	if (result.ec == std::errc{} && result.ptr == end && std::isfinite(value))
+	{
+		return true;
+	}
+	ULOG_ERROR("invalid %s=%s", key, text.c_str());
 	return false;
 }
-}  // namespace
+} // namespace
 
 hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface::HardwareInfo & info)
 {
+	if (!gain_log_)
+	{
+		gain_log_ = std::make_unique<GainLog>();
+	}
 	if (hardware_interface::SystemInterface::on_init(info) != hardware_interface::CallbackReturn::SUCCESS)
 	{
 		return hardware_interface::CallbackReturn::ERROR;
@@ -66,21 +79,22 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 	auto it = params.find("bus");
 	if (it == params.end() || it->second.empty())
 	{
-		RCLCPP_ERROR(logger(), "robot_system: 缺 <param name=\"bus\"> (总线名 = createMaster 工厂 key)");
+		ULOG_ERROR("robot_system: 缺 <param name=\"bus\"> (总线名 = createMaster 工厂 key)");
 		return hardware_interface::CallbackReturn::ERROR;
 	}
 	bus_name_ = it->second;
 	const auto & bus = bus_name_;
 	const auto flag = params.find("export_bus_state");
-	if (flag != params.end() && flag->second != "true" && flag->second != "false") {
-		RCLCPP_ERROR(logger(), "export_bus_state must be true or false");
+	if (flag != params.end() && flag->second != "true" && flag->second != "false")
+	{
+		ULOG_ERROR("export_bus_state must be true or false");
 		return hardware_interface::CallbackReturn::ERROR;
 	}
 	export_bus_state_ = flag != params.end() && flag->second == "true";
 	it = params.find("endpoint");
 	if (it == params.end() || it->second.empty())
 	{
-		RCLCPP_ERROR(logger(), "robot_system: 缺 <param name=\"endpoint\"> (格式由总线解释)");
+		ULOG_ERROR("robot_system: 缺 <param name=\"endpoint\"> (格式由总线解释)");
 		return hardware_interface::CallbackReturn::ERROR;
 	}
 	using namespace unistackbot_bus;
@@ -90,39 +104,61 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 	raw.endpoint = params.at("endpoint");
 	raw.bus_params = params;
 	wait_ready_s_ = 0;
-	if (!readNumber(params, "rate_hz", raw.rate_hz) || raw.rate_hz <= 0 ||
-		!readNumber(params, "wait_ready_s", wait_ready_s_) || wait_ready_s_ < 0)
+	if (!readNumber(params, "rate_hz", raw.rate_hz) || raw.rate_hz <= 0 || !readNumber(params, "wait_ready_s", wait_ready_s_) || wait_ready_s_ < 0)
+	{
 		return CallbackReturn::ERROR;
-	if (params.count("protocol")) raw.protocol = params.at("protocol");
-	if (params.count("statemachine")) raw.statemachine = params.at("statemachine");
-	for (const auto & joint : info_.joints) {
+	}
+	if (params.count("protocol"))
+	{
+		raw.protocol = params.at("protocol");
+	}
+	if (params.count("statemachine"))
+	{
+		raw.statemachine = params.at("statemachine");
+	}
+	for (const auto & joint : info_.joints)
+	{
 		raw.joints.push_back({joint.name, joint.parameters});
 		for (const auto & ci : joint.command_interfaces)
+		{
 			if (ci.name == "stiffness" || ci.name == "damping")
+			{
 				raw.joints.back().params["dynamic_gains"] = "true";
+			}
+		}
 	}
 
 	std::unordered_set<std::string> names;
-	for (const auto & joint : raw.joints) names.insert(joint.name);
-	for (const auto & sensor : info_.sensors) {
-		if (sensor.name.empty() || !names.insert(sensor.name).second) {
-			RCLCPP_ERROR(logger(), "robot_system: empty or duplicate sensor name '%s'", sensor.name.c_str());
+	for (const auto & joint : raw.joints)
+	{
+		names.insert(joint.name);
+	}
+	for (const auto & sensor : info_.sensors)
+	{
+		if (sensor.name.empty() || !names.insert(sensor.name).second)
+		{
+			ULOG_ERROR("robot_system: empty or duplicate sensor name '%s'", sensor.name.c_str());
 			return CallbackReturn::ERROR;
 		}
 		RawSensorSpec spec{sensor.name, {}, sensor.parameters};
-		for (const auto & iface : sensor.state_interfaces) {
+		for (const auto & iface : sensor.state_interfaces)
+		{
 			const auto & name = iface.name;
-			if (name == "feedback_valid" || name == "feedback_stamp_hi" || name == "feedback_stamp_lo") continue;
+			if (name == "feedback_valid" || name == "feedback_stamp_hi" || name == "feedback_stamp_lo")
+			{
+				continue;
+			}
 			auto & channels = spec.state_interfaces;
-			if (name.empty() || std::find(channels.begin(), channels.end(), name) != channels.end() ||
-				(export_bus_state_ && sensor.name == bus && name == "bus_state")) {
-				RCLCPP_ERROR(logger(), "robot_system: invalid sensor interface %s/%s", sensor.name.c_str(), name.c_str());
+			if (name.empty() || std::find(channels.begin(), channels.end(), name) != channels.end() || (export_bus_state_ && sensor.name == bus && name == "bus_state"))
+			{
+				ULOG_ERROR("robot_system: invalid sensor interface %s/%s", sensor.name.c_str(), name.c_str());
 				return CallbackReturn::ERROR;
 			}
 			channels.push_back(name);
 		}
-		if (spec.state_interfaces.empty()) {
-			RCLCPP_ERROR(logger(), "robot_system: sensor '%s' has no data interfaces", sensor.name.c_str());
+		if (spec.state_interfaces.empty())
+		{
+			ULOG_ERROR("robot_system: sensor '%s' has no data interfaces", sensor.name.c_str());
 			return CallbackReturn::ERROR;
 		}
 		raw.sensors.push_back(std::move(spec));
@@ -130,38 +166,45 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 
 	registerKnownBuses();
 	auto configure = findBusConfigurator(bus);
-	if (!configure) configure = defaultConfigureBus;
+	if (!configure)
+	{
+		configure = defaultConfigureBus;
+	}
 	ResolvedBusTopology topology;
 	std::string error;
-	if (!configure(raw, topology, error)) {
-		RCLCPP_ERROR(logger(), "robot_system: %s configuration failed: %s", bus.c_str(), error.c_str());
+	if (!configure(raw, topology, error))
+	{
+		ULOG_ERROR("robot_system: %s configuration failed: %s", bus.c_str(), error.c_str());
 		return CallbackReturn::ERROR;
 	}
 	const auto & cfg = topology.config;
-	double timeout = bus == "udp" ? 1.5 * std::max(0.5, cfg.board_feedback_timeout_s)
-		: std::max(0.2, 2.0 * cfg.stale_cycles / cfg.rate_hz);
-	if (!readNumber(params, "feedback_timeout_s", timeout) ||
-		!(timeout > 0 && timeout * 1e9 < 0x1p64)) return CallbackReturn::ERROR;
+	double timeout = bus == "udp" ? 1.5 * std::max(0.5, cfg.board_feedback_timeout_s) : std::max(0.2, 2.0 * cfg.stale_cycles / cfg.rate_hz);
+	if (!readNumber(params, "feedback_timeout_s", timeout) || !(timeout > 0 && timeout * 1e9 < 0x1p64))
+	{
+		return CallbackReturn::ERROR;
+	}
 	feedback_timeout_ns_ = std::max<std::uint64_t>(1, static_cast<std::uint64_t>(timeout * 1e9));
-	const auto n = cfg.nodes.size();
+	const std::size_t n = cfg.nodes.size();
 	last_valid_ns_.assign(n, 0);
-	if (!n || topology.physical_names.size() != n || topology.disabled_policy.size() != n ||
-		topology.logical_to_physical.size() != raw.joints.size()) {
-		RCLCPP_ERROR(logger(), "robot_system: invalid topology dimensions");
+	if (!n || topology.physical_names.size() != n || topology.disabled_policy.size() != n || topology.logical_to_physical.size() != raw.joints.size())
+	{
+		ULOG_ERROR("robot_system: invalid topology dimensions");
 		return CallbackReturn::ERROR;
 	}
 	joint_names_ = std::move(topology.physical_names);
 	logical_phys_ = std::move(topology.logical_to_physical);
 	disabled_policy_ = std::move(topology.disabled_policy);
 	node_ids_.clear();
-	for (const auto & node : cfg.nodes) node_ids_.push_back(node.id);
+	for (const auto & node : cfg.nodes)
+	{
+		node_ids_.push_back(node.id);
+	}
 
 	// 权限仅授予逻辑关节，物理库存不能扩大允许集。
 	std::vector<std::string> profile_allow;
 	std::string profile_name;
 	bool profile_authoritative = false;
-	const std::string topology_path =
-		(it = params.find("topology_file")) != params.end() ? it->second : "";
+	const std::string topology_path = (it = params.find("topology_file")) != params.end() ? it->second : "";
 	if ((it = params.find("motion_profile_file")) != params.end() && !it->second.empty())
 	{
 		const std::string pf = it->second;
@@ -172,19 +215,19 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 			// D2-R2: profile 以**组名**引用 topology 定义的组 (schema profile/1)
 			if (!prof["motion_allow"] || !prof["motion_allow"]["groups"])
 			{
-				RCLCPP_ERROR(logger(), "robot_system: profile '%s' 缺 motion_allow.groups——拒启", pf.c_str());
+				ULOG_ERROR("robot_system: profile '%s' 缺 motion_allow.groups——拒启", pf.c_str());
 				return hardware_interface::CallbackReturn::ERROR;
 			}
 			// topology_file 必填 (组定义权威): 缺文件/缺组 = 拒启 (反向校验, 总线启动前)
 			if (topology_path.empty())
 			{
-				RCLCPP_ERROR(logger(), "robot_system: 缺 topology_file (profile 组名引用的组定义权威)——拒启");
+				ULOG_ERROR("robot_system: 缺 topology_file (profile 组名引用的组定义权威)——拒启");
 				return hardware_interface::CallbackReturn::ERROR;
 			}
 			const YAML::Node topo = YAML::LoadFile(topology_path);
 			if (!topo["groups"])
 			{
-				RCLCPP_ERROR(logger(), "robot_system: topology '%s' 缺 groups——拒启", topology_path.c_str());
+				ULOG_ERROR("robot_system: topology '%s' 缺 groups——拒启", topology_path.c_str());
 				return hardware_interface::CallbackReturn::ERROR;
 			}
 			std::map<std::string, std::vector<std::string>> groups;
@@ -204,7 +247,7 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 				const auto itg = groups.find(name);
 				if (itg == groups.end())
 				{
-					RCLCPP_ERROR(logger(), "robot_system: profile 引用未知组 '%s' (topology 未定义)——拒启", name.c_str());
+					ULOG_ERROR("robot_system: profile 引用未知组 '%s' (topology 未定义)——拒启", name.c_str());
 					return hardware_interface::CallbackReturn::ERROR;
 				}
 				for (const auto & jn : itg->second)
@@ -214,24 +257,26 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 			}
 			if (profile_allow.empty())
 			{
-				RCLCPP_ERROR(logger(), "robot_system: profile '%s' 允许集为空——拒启", pf.c_str());
+				ULOG_ERROR("robot_system: profile '%s' 允许集为空——拒启", pf.c_str());
 				return hardware_interface::CallbackReturn::ERROR;
 			}
 			profile_authoritative = true;
 		}
 		catch (const YAML::Exception & e)
 		{
-			RCLCPP_ERROR(logger(), "robot_system: profile/topology '%s' 解析失败 (%s)——拒启", pf.c_str(), e.what());
+			ULOG_ERROR("robot_system: profile/topology '%s' 解析失败 (%s)——拒启", pf.c_str(), e.what());
 			return hardware_interface::CallbackReturn::ERROR;
 		}
 	}
 
-	if (!profile_authoritative) {
-		if (!params.count("allow_legacy_motion_params") || params.at("allow_legacy_motion_params") != "true") {
-			RCLCPP_ERROR(logger(), "robot_system: 缺 motion_profile_file 且未显式启用 allow_legacy_motion_params");
+	if (!profile_authoritative)
+	{
+		if (!params.count("allow_legacy_motion_params") || params.at("allow_legacy_motion_params") != "true")
+		{
+			ULOG_ERROR("robot_system: 缺 motion_profile_file 且未显式启用 allow_legacy_motion_params");
 			return CallbackReturn::ERROR;
 		}
-		RCLCPP_WARN(logger(), "robot_system: 旧 URDF 权限源 (allow_legacy_motion_params=true)");
+		ULOG_WARN("robot_system: 旧 URDF 权限源 (allow_legacy_motion_params=true)");
 	}
 
 	logical_names_.clear();
@@ -249,64 +294,87 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 	default_kd_.resize(n);
 	max_kp_.resize(n);
 	max_kd_.resize(n);
-	for (std::size_t i = 0; i < n; ++i) {
+	for (std::size_t i = 0; i < n; ++i)
+	{
 		default_kp_[i] = cfg.nodes[i].default_kp;
 		default_kd_[i] = cfg.nodes[i].default_kd;
 		max_kp_[i] = cfg.nodes[i].max_kp;
 		max_kd_[i] = cfg.nodes[i].max_kd;
 	}
 	std::size_t motion_count = 0;
-	for (std::size_t i = 0; i < raw.joints.size(); ++i) {
+	for (std::size_t i = 0; i < raw.joints.size(); ++i)
+	{
 		const auto & joint = raw.joints[i];
 		const auto p = logical_phys_[i];
-		if (p >= n || mapped[p] ||
-			std::find(logical_names_.begin(), logical_names_.end(), joint.name) != logical_names_.end()) {
-			RCLCPP_ERROR(logger(), "robot_system: invalid mapping for %s", joint.name.c_str());
+		if (p >= n || mapped[p] || std::find(logical_names_.begin(), logical_names_.end(), joint.name) != logical_names_.end())
+		{
+			ULOG_ERROR("robot_system: invalid mapping for %s", joint.name.c_str());
 			return CallbackReturn::ERROR;
 		}
 		mapped[p] = true;
 		logical_names_.push_back(joint.name);
-		for (const auto & channel : info_.joints[i].command_interfaces) {
+		for (const auto & channel : info_.joints[i].command_interfaces)
+		{
 			const auto & name = channel.name;
-			if (name == "position" && !has_cmd_pos_[p]) has_cmd_pos_[p] = true;
-			else if (name == "velocity" && !has_cmd_vel_[p]) has_cmd_vel_[p] = true;
-			else if (name == "stiffness" && !has_cmd_kp_[p]) has_cmd_kp_[p] = true;
-			else if (name == "damping" && !has_cmd_kd_[p]) has_cmd_kd_[p] = true;
-			else if (name == "effort" && !has_cmd_eff_[p]) has_cmd_eff_[p] = true;
-			else {
-				RCLCPP_ERROR(logger(), "robot_system: unknown or duplicate command %s/%s",
-					joint.name.c_str(), name.c_str());
+			if (name == "position" && !has_cmd_pos_[p])
+			{
+				has_cmd_pos_[p] = true;
+			}
+			else if (name == "velocity" && !has_cmd_vel_[p])
+			{
+				has_cmd_vel_[p] = true;
+			}
+			else if (name == "stiffness" && !has_cmd_kp_[p])
+			{
+				has_cmd_kp_[p] = true;
+			}
+			else if (name == "damping" && !has_cmd_kd_[p])
+			{
+				has_cmd_kd_[p] = true;
+			}
+			else if (name == "effort" && !has_cmd_eff_[p])
+			{
+				has_cmd_eff_[p] = true;
+			}
+			else
+			{
+				ULOG_ERROR("robot_system: unknown or duplicate command %s/%s", joint.name.c_str(), name.c_str());
 				return CallbackReturn::ERROR;
 			}
 		}
-		if (!readNumber(joint.params, "max_velocity", cruise_[p])) return CallbackReturn::ERROR;
-		if (!parseDisabledPolicy(joint, disabled_policy_[p], error)) {
-			RCLCPP_ERROR(logger(), "%s", error.c_str());
+		if (!readNumber(joint.params, "max_velocity", cruise_[p]))
+		{
 			return CallbackReturn::ERROR;
 		}
-		const bool allowed = profile_authoritative ?
-			std::find(profile_allow.begin(), profile_allow.end(), joint.name) != profile_allow.end() :
-			joint.params.count("motion") && joint.params.at("motion") == "true";
+		if (!parseDisabledPolicy(joint, disabled_policy_[p], error))
+		{
+			ULOG_ERROR("%s", error.c_str());
+			return CallbackReturn::ERROR;
+		}
+		const bool allowed =
+			profile_authoritative ? std::find(profile_allow.begin(), profile_allow.end(), joint.name) != profile_allow.end() : joint.params.count("motion") && joint.params.at("motion") == "true";
 		motion_[p] = allowed && !info_.joints[i].command_interfaces.empty();
-		if (motion_[p] && ((has_cmd_kp_[p] && !(max_kp_[p] > 0)) ||
-			(has_cmd_kd_[p] && !(max_kd_[p] > 0)))) {
-			RCLCPP_ERROR(logger(), "%s: dynamic gains require positive limits", joint.name.c_str());
+		if (motion_[p] && ((has_cmd_kp_[p] && !(max_kp_[p] > 0)) || (has_cmd_kd_[p] && !(max_kd_[p] > 0))))
+		{
+			ULOG_ERROR("%s: dynamic gains require positive limits", joint.name.c_str());
 			return CallbackReturn::ERROR;
 		}
-		if (motion_[p]) ++motion_count;
+		if (motion_[p])
+		{
+			++motion_count;
+		}
 	}
-	for (const auto & name : profile_allow) {
-		if (std::find(logical_names_.begin(), logical_names_.end(), name) == logical_names_.end()) {
-			RCLCPP_ERROR(logger(), "robot_system: 允许集关节 '%s' 不在 URDF ros2_control 声明中", name.c_str());
+	for (const auto & name : profile_allow)
+	{
+		if (std::find(logical_names_.begin(), logical_names_.end(), name) == logical_names_.end())
+		{
+			ULOG_ERROR("robot_system: 允许集关节 '%s' 不在 URDF ros2_control 声明中", name.c_str());
 			return CallbackReturn::ERROR;
 		}
 	}
 	cmd_pos_.assign(n, 0.0);
 	cmd_vel_.assign(n, 0.0);
 	cmd_eff_.assign(n, 0.0);
-	if (std::find(has_cmd_kp_.begin(), has_cmd_kp_.end(), true) != has_cmd_kp_.end() ||
-		std::find(has_cmd_kd_.begin(), has_cmd_kd_.end(), true) != has_cmd_kd_.end())
-		gain_log_ = std::make_unique<GainLog>();
 	cmd_kp_ = default_kp_;
 	cmd_kd_ = default_kd_;
 	state_pos_.assign(n, 0.0);
@@ -320,8 +388,9 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 	sensor_values_.resize(sensors_.size());
 	sensor_valid_.assign(sensors_.size(), 0.0);
 	sensor_stamp_.assign(sensors_.size(), {});
-	for (std::size_t k = 0; k < sensors_.size(); ++k) {
-		const auto width = sensors_[k].state_interfaces.size();
+	for (std::size_t k = 0; k < sensors_.size(); ++k)
+	{
+		const std::size_t width = sensors_[k].state_interfaces.size();
 		sensor_snap_[k].values.assign(width, 0.0);
 		sensor_values_[k].assign(width, 0.0);
 	}
@@ -330,32 +399,28 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 	master_ = unistackbot_bus::createMaster(bus);
 	if (!master_)
 	{
-		RCLCPP_ERROR(logger(), "robot_system: createMaster('%s') 失败 (未注册的总线名)", bus.c_str());
+		ULOG_ERROR("robot_system: createMaster('%s') 失败 (未注册的总线名)", bus.c_str());
 		return hardware_interface::CallbackReturn::ERROR;
 	}
 	if (!master_->start(cfg))
 	{
-		RCLCPP_ERROR(logger(), "robot_system: 总线 '%s' start 拒绝 (endpoint=%s, %zu 节点)",
-			bus.c_str(), cfg.endpoint.c_str(), n);
+		ULOG_ERROR("robot_system: 总线 '%s' start 拒绝 (endpoint=%s, %zu 节点)", bus.c_str(), cfg.endpoint.c_str(), n);
 		master_.reset();
 		return hardware_interface::CallbackReturn::ERROR;
 	}
 	if (profile_authoritative)
 	{
 		// D2 装配证据行: 允许集逐名 (可追溯; 数量≠覆盖证明)
-		std::string allow_list;
+		ULOG_INFO("robot_system: profile '%s' 权威, 允许集 (%zu 轴)", profile_name.c_str(), motion_count);
 		for (std::size_t i = 0; i < joint_names_.size(); ++i)
 		{
 			if (motion_[i])
 			{
-				allow_list += (allow_list.empty() ? "" : ",") + joint_names_[i];
+				ULOG_INFO("robot_system: 允许运动 %s", joint_names_[i].c_str());
 			}
 		}
-		RCLCPP_INFO(logger(), "robot_system: profile '%s' 权威, 允许集 (%zu 轴): [%s]",
-			profile_name.c_str(), motion_count, allow_list.c_str());
 	}
-	RCLCPP_INFO(logger(), "robot_system: 总线 '%s' 启动 (%zu 节点, 运动权限 %zu 轴, %s @%.0fHz)",
-		bus.c_str(), n, motion_count, cfg.endpoint.c_str(), cfg.rate_hz);
+	ULOG_INFO("robot_system: 总线 '%s' 启动 (%zu 节点, 运动权限 %zu 轴, %s @%.0fHz)", bus.c_str(), n, motion_count, cfg.endpoint.c_str(), cfg.rate_hz);
 	return hardware_interface::CallbackReturn::SUCCESS;
 }
 
@@ -366,13 +431,18 @@ hardware_interface::CallbackReturn RobotSystem::on_configure(const rclcpp_lifecy
 	bus_seq_ = {};
 	std::fill(last_valid_ns_.begin(), last_valid_ns_.end(), 0);
 	std::fill(sensor_last_valid_ns_.begin(), sensor_last_valid_ns_.end(), 0);
-	for (auto & row : sensor_values_) std::fill(row.begin(), row.end(), 0.0);
+	for (auto & row : sensor_values_)
+	{
+		std::fill(row.begin(), row.end(), 0.0);
+	}
 	std::fill(sensor_valid_.begin(), sensor_valid_.end(), 0.0);
 	std::fill(sensor_stamp_.begin(), sensor_stamp_.end(), unistackbot_common::SplitUint64{});
 	std::fill(stamp_.begin(), stamp_.end(), unistackbot_common::SplitUint64{});
 	// A批 R1: 重新 configure 清旧锚点/播种授权——首份有效快照重新播种前不发任何目标
 	for (auto * values : {&cmd_pos_, &cmd_vel_, &cmd_eff_, &state_pos_, &state_vel_, &state_eff_, &valid_})
+	{
 		std::fill(values->begin(), values->end(), 0.0);
+	}
 	std::copy(default_kp_.begin(), default_kp_.end(), cmd_kp_.begin());
 	std::copy(default_kd_.begin(), default_kd_.end(), cmd_kd_.begin());
 	std::fill(anchor_ok_.begin(), anchor_ok_.end(), false);
@@ -388,9 +458,8 @@ hardware_interface::CallbackReturn RobotSystem::on_activate(const rclcpp_lifecyc
 	// 超时 = 板未上电/endpoint 不通, 拒激活 (诚实失败, 重试即活)。0 = 不等 (kinematic)。
 	if (wait_ready_s_ > 0.0 && master_)
 	{
-		RCLCPP_INFO(logger(), "robot_system: 等总线就绪 (上限 %.1fs)...", wait_ready_s_);
-		const auto deadline = std::chrono::steady_clock::now() +
-			std::chrono::duration<double>(wait_ready_s_);
+		ULOG_INFO("robot_system: 等总线就绪 (上限 %.1fs)...", wait_ready_s_);
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(wait_ready_s_);
 		while (std::chrono::steady_clock::now() < deadline)
 		{
 			if (master_->state() != unistackbot_statemachine::NeutralState::kUnknown)
@@ -401,26 +470,25 @@ hardware_interface::CallbackReturn RobotSystem::on_activate(const rclcpp_lifecyc
 		}
 		if (master_->state() == unistackbot_statemachine::NeutralState::kUnknown)
 		{
-			RCLCPP_ERROR(logger(),
-				"robot_system: %.1fs 内总线未就绪 (板未上电/endpoint 不通), 拒激活", wait_ready_s_);
+			ULOG_ERROR("robot_system: %.1fs 内总线未就绪 (板未上电/endpoint 不通), 拒激活", wait_ready_s_);
 			return hardware_interface::CallbackReturn::ERROR;
 		}
 		for (const auto id : node_ids_)
 		{
-			master_->enable(id);   // 意图请求: 安全机守卫 (READY 才受), 泵下一拍发协议使能帧
+			master_->enable(id); // 意图请求: 安全机守卫 (READY 才受), 泵下一拍发协议使能帧
 		}
-		RCLCPP_INFO(logger(), "robot_system: 总线就绪, %zu 节点使能意图已发, 激活",
-			joint_names_.size());
+		ULOG_INFO("robot_system: 总线就绪, %zu 节点使能意图已发, 激活", joint_names_.size());
 		return hardware_interface::CallbackReturn::SUCCESS;
 	}
-	RCLCPP_INFO(logger(), "robot_system: 激活");
+	ULOG_INFO("robot_system: 激活");
 	return hardware_interface::CallbackReturn::SUCCESS;
 }
 
 hardware_interface::CallbackReturn RobotSystem::on_deactivate(const rclcpp_lifecycle::State &)
 {
-	if (gain_errors_) {
-		RCLCPP_ERROR(logger(), "rejected %llu invalid gain commands", static_cast<unsigned long long>(gain_errors_));
+	if (gain_errors_)
+	{
+		ULOG_ERROR("rejected %llu invalid gain commands", static_cast<unsigned long long>(gain_errors_));
 		gain_errors_ = 0;
 	}
 	// 断使能意图 (与 on_activate 的 enable 对称; MasterBase 契约: 泵经安全机守卫下一拍发协议
@@ -429,20 +497,20 @@ hardware_interface::CallbackReturn RobotSystem::on_deactivate(const rclcpp_lifec
 	if (master_)
 	{
 		const auto t = master_->timing_stats();
-		RCLCPP_INFO(logger(), "bus_timing bus=%s tx_cycles=%llu period_p99_us=%.3f jitter_max_us=%.3f "
+		ULOG_INFO(
+			"bus_timing bus=%s tx_cycles=%llu period_p99_us=%.3f jitter_max_us=%.3f "
 			"cmd_wait_count=%llu cmd_wait_mean_us=%.3f cmd_wait_p99_us=%.3f cmd_wait_max_us=%.3f "
 			"repeated_cmd_cycles=%llu skipped_cycles=%llu period_target_ns=%llu",
-			bus_name_.c_str(), static_cast<unsigned long long>(t.tx_cycles),
-			t.period_p99_ns / 1e3, t.jitter_max_ns / 1e3, static_cast<unsigned long long>(t.cmd_wait_count),
-			t.cmd_wait_mean_ns / 1e3, t.cmd_wait_p99_ns / 1e3, t.cmd_wait_max_ns / 1e3,
-			static_cast<unsigned long long>(t.repeated_cmd_cycles),
-			static_cast<unsigned long long>(t.skipped_cycles), static_cast<unsigned long long>(t.period_target_ns));
+			bus_name_.c_str(), static_cast<unsigned long long>(t.tx_cycles), t.period_p99_ns / 1e3, t.jitter_max_ns / 1e3, static_cast<unsigned long long>(t.cmd_wait_count), t.cmd_wait_mean_ns / 1e3,
+			t.cmd_wait_p99_ns / 1e3, t.cmd_wait_max_ns / 1e3, static_cast<unsigned long long>(t.repeated_cmd_cycles), static_cast<unsigned long long>(t.skipped_cycles),
+			static_cast<unsigned long long>(t.period_target_ns));
 		for (const auto id : node_ids_)
 		{
 			master_->disable(id);
 		}
 	}
-	RCLCPP_INFO(logger(), "robot_system: 去激活 (%zu 节点断使能意图已发)", joint_names_.size());
+	ULOG_INFO("robot_system: 去激活 (%zu 节点断使能意图已发)", joint_names_.size());
+	unistackbot_common::ulog_flush();
 	return hardware_interface::CallbackReturn::SUCCESS;
 }
 
@@ -463,16 +531,20 @@ std::vector<hardware_interface::StateInterface> RobotSystem::export_state_interf
 		interfaces.emplace_back(logical_names_[i], "feedback_stamp_hi", &stamp_[p].hi);
 		interfaces.emplace_back(logical_names_[i], "feedback_stamp_lo", &stamp_[p].lo);
 	}
-	if (export_bus_state_) {
+	if (export_bus_state_)
+	{
 		interfaces.emplace_back(bus_name_, "bus_state", &bus_state_value_);
 		interfaces.emplace_back(bus_name_, "bus_clock_domain", &bus_clock_domain_);
 		interfaces.emplace_back(bus_name_, "bus_feedback_seq_hi", &bus_seq_.hi);
 		interfaces.emplace_back(bus_name_, "bus_feedback_seq_lo", &bus_seq_.lo);
 	}
-	for (std::size_t k = 0; k < sensors_.size(); ++k) {
+	for (std::size_t k = 0; k < sensors_.size(); ++k)
+	{
 		const auto & sensor = sensors_[k];
 		for (std::size_t m = 0; m < sensor.state_interfaces.size(); ++m)
+		{
 			interfaces.emplace_back(sensor.name, sensor.state_interfaces[m], &sensor_values_[k][m]);
+		}
 		interfaces.emplace_back(sensor.name, "feedback_valid", &sensor_valid_[k]);
 		interfaces.emplace_back(sensor.name, "feedback_stamp_hi", &sensor_stamp_[k].hi);
 		interfaces.emplace_back(sensor.name, "feedback_stamp_lo", &sensor_stamp_[k].lo);
@@ -488,13 +560,34 @@ std::vector<hardware_interface::CommandInterface> RobotSystem::export_command_in
 	std::vector<hardware_interface::CommandInterface> interfaces;
 	for (std::size_t i = 0; i < logical_names_.size() && i < info_.joints.size(); ++i)
 	{
-		const std::size_t p = logical_phys_[i];
-		if (!motion_[p]) continue;
-		for (const auto & channel : info_.joints[i].command_interfaces) {
-			auto * value = channel.name == "position" ? &cmd_pos_[p] :
-				channel.name == "velocity" ? &cmd_vel_[p] :
-				channel.name == "stiffness" ? &cmd_kp_[p] :
-				channel.name == "damping" ? &cmd_kd_[p] : &cmd_eff_[p];
+		const std::size_t physical_index = logical_phys_[i];
+		if (!motion_[physical_index])
+		{
+			continue;
+		}
+		for (const auto & channel : info_.joints[i].command_interfaces)
+		{
+			double * value;
+			if (channel.name == "position")
+			{
+				value = &cmd_pos_[physical_index];
+			}
+			else if (channel.name == "velocity")
+			{
+				value = &cmd_vel_[physical_index];
+			}
+			else if (channel.name == "stiffness")
+			{
+				value = &cmd_kp_[physical_index];
+			}
+			else if (channel.name == "damping")
+			{
+				value = &cmd_kd_[physical_index];
+			}
+			else
+			{
+				value = &cmd_eff_[physical_index];
+			}
 			interfaces.emplace_back(logical_names_[i], channel.name, value);
 		}
 	}
@@ -504,14 +597,18 @@ std::vector<hardware_interface::CommandInterface> RobotSystem::export_command_in
 hardware_interface::return_type RobotSystem::read(const rclcpp::Time &, const rclcpp::Duration &)
 {
 	// The master may change state even when no new joint snapshot arrives.
-	const auto now = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-		std::chrono::steady_clock::now().time_since_epoch()).count());
-	if (export_bus_state_ && master_) bus_state_value_ = static_cast<double>(master_->state());
+	const std::uint64_t now = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+	if (export_bus_state_ && master_)
+	{
+		bus_state_value_ = static_cast<double>(master_->state());
+	}
 	// Sensor updates can arrive between joint snapshots.
-	if (master_ && !sensors_.empty() && master_->take_sensors(sensor_snap_)) {
-		for (std::size_t k = 0; k < sensors_.size(); ++k) {
-			if (k >= sensor_snap_.size() || !sensor_snap_[k].valid ||
-				sensor_snap_[k].values.size() != sensor_values_[k].size()) {
+	if (master_ && !sensors_.empty() && master_->take_sensors(sensor_snap_))
+	{
+		for (std::size_t k = 0; k < sensors_.size(); ++k)
+		{
+			if (k >= sensor_snap_.size() || !sensor_snap_[k].valid || sensor_snap_[k].values.size() != sensor_values_[k].size())
+			{
 				sensor_valid_[k] = 0.0;
 				continue;
 			}
@@ -522,18 +619,20 @@ hardware_interface::return_type RobotSystem::read(const rclcpp::Time &, const rc
 			sensor_valid_[k] = 1.0;
 		}
 	}
-	if (master_ && master_->take_state(snap_)) {
+	if (master_ && master_->take_state(snap_))
+	{
 		for (std::size_t i = 0; i < joint_names_.size() && i < snap_.size(); ++i)
 		{
 			// 反馈新鲜度 (A批 R2): valid=false (从未见过合格反馈/失鲜撤销) 时不采——
 			// 历史数值保留供诊断, 不冒充当前观测
-			if (export_bus_state_ && snap_[i].sequence > bus_sequence_) {
+			if (export_bus_state_ && snap_[i].sequence > bus_sequence_)
+			{
 				bus_sequence_ = snap_[i].sequence;
 				bus_seq_ = unistackbot_common::encodeUint64(bus_sequence_);
 			}
 			if (!snap_[i].valid)
 			{
-				valid_[i] = 0.0;   // D2 反馈健康接缝: 失鲜/未发布 → 伴生接口显式 0 (旧值不冒充)
+				valid_[i] = 0.0; // D2 反馈健康接缝: 失鲜/未发布 → 伴生接口显式 0 (旧值不冒充)
 				continue;
 			}
 			last_valid_ns_[i] = now;
@@ -547,7 +646,10 @@ hardware_interface::return_type RobotSystem::read(const rclcpp::Time &, const rc
 			// 是"保持当前位"而非默认零目标 (非零初始姿态/腰高不回零; 重 configure 后重播)
 			if (!seeded_[i])
 			{
-				if (has_cmd_pos_[i]) cmd_pos_[i] = state_pos_[i];
+				if (has_cmd_pos_[i])
+				{
+					cmd_pos_[i] = state_pos_[i];
+				}
 				cmd_vel_[i] = 0.0;
 				cmd_eff_[i] = 0.0;
 				seeded_[i] = true;
@@ -555,20 +657,28 @@ hardware_interface::return_type RobotSystem::read(const rclcpp::Time &, const rc
 		}
 	}
 	// Independent of the pump's source clock, including cycles without a publication.
-	bool any_fresh = false, timed_out = false;
-	for (std::size_t i = 0; i < valid_.size(); ++i) {
-		if (last_valid_ns_[i] && now - last_valid_ns_[i] >= feedback_timeout_ns_) {
+	bool any_fresh = false;
+	bool timed_out = false;
+	for (std::size_t i = 0; i < valid_.size(); ++i)
+	{
+		if (last_valid_ns_[i] && now - last_valid_ns_[i] >= feedback_timeout_ns_)
+		{
 			valid_[i] = 0;
 			timed_out = true;
 		}
 		any_fresh |= valid_[i] > 0.5;
 	}
 	for (std::size_t k = 0; k < sensor_valid_.size(); ++k)
+	{
 		if (sensor_last_valid_ns_[k] && now - sensor_last_valid_ns_[k] >= feedback_timeout_ns_)
+		{
 			sensor_valid_[k] = 0;
-	if (export_bus_state_ && timed_out && !any_fresh &&
-		bus_state_value_ != static_cast<double>(unistackbot_statemachine::NeutralState::kFault))
+		}
+	}
+	if (export_bus_state_ && timed_out && !any_fresh && bus_state_value_ != static_cast<double>(unistackbot_statemachine::NeutralState::kFault))
+	{
 		bus_state_value_ = static_cast<double>(unistackbot_statemachine::NeutralState::kUnknown);
+	}
 	return hardware_interface::return_type::OK;
 }
 
@@ -581,16 +691,31 @@ hardware_interface::return_type RobotSystem::write(const rclcpp::Time &, const r
 	for (std::size_t i = 0; i < cmd_tx_.size(); ++i)
 	{
 		auto & cmd = cmd_tx_[i];
-		cmd = {};  // 默认 kStop，清除全部载荷。
-		if (motion_[i]) {
+		cmd = {}; // 默认 kStop，清除全部载荷。
+		if (motion_[i])
+		{
 			cmd.mode = unistackbot_protocol::NodeMode::kRun;
-			cmd.position = has_cmd_pos_[i] ? cmd_pos_[i] : (anchor_ok_[i] ? state_pos_[i] : 0.0);
+			if (has_cmd_pos_[i])
+			{
+				cmd.position = cmd_pos_[i];
+			}
+			else
+			{
+				if (anchor_ok_[i])
+				{
+					cmd.position = state_pos_[i];
+				}
+				else
+				{
+					cmd.position = 0.0;
+				}
+			}
 			cmd.speed = has_cmd_vel_[i] ? cmd_vel_[i] : cruise_[i];
 			cmd.tau = has_cmd_eff_[i] ? cmd_eff_[i] : 0.0;
 			cmd.kp = cmd_kp_[i];
 			cmd.kd = cmd_kd_[i];
-			if ((has_cmd_kp_[i] && !(cmd.kp >= 0 && cmd.kp <= max_kp_[i])) ||
-				(has_cmd_kd_[i] && !(cmd.kd >= 0 && cmd.kd <= max_kd_[i]))) {
+			if ((has_cmd_kp_[i] && !(cmd.kp >= 0 && cmd.kp <= max_kp_[i])) || (has_cmd_kd_[i] && !(cmd.kd >= 0 && cmd.kd <= max_kd_[i])))
+			{
 				cmd.position = anchor_ok_[i] ? state_pos_[i] : 0.0;
 				cmd.speed = cmd.tau = 0;
 				cmd.kp = default_kp_[i];
@@ -598,7 +723,9 @@ hardware_interface::return_type RobotSystem::write(const rclcpp::Time &, const r
 				++gain_errors_;
 				ULOG_ERROR_THROTTLE_MS(1000, "invalid gain on axis %zu: holding measured position", i);
 			}
-		} else if (disabled_policy_[i] == unistackbot_bus::DisabledHoldPolicy::kHoldPosition && anchor_ok_[i]) {
+		}
+		else if (disabled_policy_[i] == unistackbot_bus::DisabledHoldPolicy::kHoldPosition && anchor_ok_[i])
+		{
 			cmd.mode = unistackbot_protocol::NodeMode::kRun;
 			cmd.position = state_pos_[i];
 			cmd.kp = default_kp_[i];
@@ -609,6 +736,6 @@ hardware_interface::return_type RobotSystem::write(const rclcpp::Time &, const r
 	return hardware_interface::return_type::OK;
 }
 
-}  // namespace unistackbot_robot_system
+} // namespace unistackbot_robot_system
 
 PLUGINLIB_EXPORT_CLASS(unistackbot_robot_system::RobotSystem, hardware_interface::SystemInterface)

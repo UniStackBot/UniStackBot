@@ -19,17 +19,17 @@
  *       及 launch 里桥接的服务名一致。
  */
 
+#include "ulog/ulog.hpp"
+#include "unistackbot_sim_control/sim_control_contract.hpp"
+
 #include <chrono>
 #include <memory>
 #include <string>
 
 #include "rclcpp/rclcpp.hpp"
-
 #include "ros_gz_interfaces/msg/world_statistics.hpp"
 #include "ros_gz_interfaces/srv/control_world.hpp"
 #include "std_msgs/msg/bool.hpp"
-#include "ulog/ulog.hpp"
-#include "unistackbot_sim_control/sim_control_contract.hpp"
 
 using ControlWorld = ros_gz_interfaces::srv::ControlWorld;
 using unistackbot_sim_control::SimCmdType;
@@ -38,6 +38,8 @@ using unistackbot_sim_control::SimControlServer;
 
 int main(int argc, char ** argv)
 {
+	unistackbot_common::ULogSession log_session;
+	log_session.startConsole();
 	rclcpp::init(argc, argv);
 	auto node = rclcpp::Node::make_shared("sim_control_gz");
 	const std::string world = node->declare_parameter<std::string>("world", "unistack_world");
@@ -51,31 +53,31 @@ int main(int argc, char ** argv)
 		auto request = std::make_shared<ControlWorld::Request>();
 		switch (cmd.type)
 		{
-			case SimCmdType::PAUSE:
-			{
-				request->world_control.pause = true;
-			}
-			break;
-			case SimCmdType::RESUME:
-			{
-				request->world_control.pause = false;
-			}
-			break;
-			case SimCmdType::STEP:
-			{
-				// 契约语义: step = 暂停状态下推进一步; 同时置 pause 保证调用者
-				// 未先 pause 时行为也确定 (世界运行中收到 step -> 暂停并推进一步)
-				request->world_control.pause = true;
-				request->world_control.step = true;
-			}
-			break;
-			default:
-			{
-				message = "gz adapter: reset 在 Fortress 实测有毒 —— 世界控制服务"
+		case SimCmdType::PAUSE:
+		{
+			request->world_control.pause = true;
+		}
+		break;
+		case SimCmdType::RESUME:
+		{
+			request->world_control.pause = false;
+		}
+		break;
+		case SimCmdType::STEP:
+		{
+			// 契约语义: step = 暂停状态下推进一步; 同时置 pause 保证调用者
+			// 未先 pause 时行为也确定 (世界运行中收到 step -> 暂停并推进一步)
+			request->world_control.pause = true;
+			request->world_control.step = true;
+		}
+		break;
+		default:
+		{
+			message = "gz adapter: reset 在 Fortress 实测有毒 —— 世界控制服务"
 					"返回 success=true 但世界随即进入 negative-timestep 错误态、"
 					"仿真停摆; 关节复位请发 JTC 归零轨迹 (Garden+ 才有可用 reset)";
-				return false;
-			}
+			return false;
+		}
 		}
 		if (!world_control->service_is_ready())
 		{
@@ -83,7 +85,9 @@ int main(int argc, char ** argv)
 			return false;
 		}
 		// 异步发出请求; 应答只代表"已接受" (契约语义), 结果经回调告警
-		world_control->async_send_request(request, [logger](rclcpp::Client<ControlWorld>::SharedFuture future)
+		world_control->async_send_request(
+			request,
+			[logger](rclcpp::Client<ControlWorld>::SharedFuture future)
 			{
 				const auto & response = future.get();
 				if (!response->success)
@@ -98,7 +102,7 @@ int main(int argc, char ** argv)
 	auto reject_all = [](const std::vector<std::string> &, const std::vector<double> &, const std::vector<double> &, SimCommand &, std::string & message)
 	{
 		message = "gz adapter: 不支持 set_joint_state "
-			"(Fortress 无关节空间瞬移, Garden+ 可用)";
+				"(Fortress 无关节空间瞬移, Garden+ 可用)";
 		return false;
 	};
 
@@ -110,11 +114,15 @@ int main(int argc, char ** argv)
 	// 话题在但 publisher 无数据/订阅数为 0)
 	bool paused_now = false;
 	auto paused_pub = node->create_publisher<std_msgs::msg::Bool>(unistackbot_sim_control::kPausedTopic, 10);
-	auto paused_sub = node->create_subscription<ros_gz_interfaces::msg::WorldStatistics>("/stats", 10, [&paused_now](const ros_gz_interfaces::msg::WorldStatistics::SharedPtr m)
+	auto paused_sub = node->create_subscription<ros_gz_interfaces::msg::WorldStatistics>(
+		"/stats", 10,
+		[&paused_now](const ros_gz_interfaces::msg::WorldStatistics::SharedPtr m)
 		{
 			paused_now = m->paused;
 		});
-	auto paused_timer = node->create_wall_timer(std::chrono::duration<double>(1.0 / unistackbot_sim_control::kPausedTopicHz), [&paused_now, &paused_pub]()
+	auto paused_timer = node->create_wall_timer(
+		std::chrono::duration<double>(1.0 / unistackbot_sim_control::kPausedTopicHz),
+		[&paused_now, &paused_pub]()
 		{
 			std_msgs::msg::Bool b;
 			b.data = paused_now;

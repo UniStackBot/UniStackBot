@@ -1,11 +1,10 @@
 #ifndef UNISTACKBOT_SIM_CONTROL__SIM_COMMAND_QUEUE_HPP_
 #define UNISTACKBOT_SIM_CONTROL__SIM_COMMAND_QUEUE_HPP_
 
-#include <cstddef>
-
 #include "sp_ring/sp_ring.hpp"
-
 #include "unistackbot_sim_control/sim_control_contract.hpp"
+
+#include <cstddef>
 
 namespace unistackbot_sim_control
 {
@@ -20,5 +19,5 @@ using unistackbot_interface::kMaxJoints;
 // 命令队列深度 (2 的幂); 生产者 = /sim_control 服务线程(互斥组串行) / 消费者 = RT read
 inline constexpr size_t kQueueCapacity = 16;
 
-}  // namespace unistackbot_sim_control
-#endif  // UNISTACKBOT_SIM_CONTROL__SIM_COMMAND_QUEUE_HPP_
+} // namespace unistackbot_sim_control
+#endif // UNISTACKBOT_SIM_CONTROL__SIM_COMMAND_QUEUE_HPP_

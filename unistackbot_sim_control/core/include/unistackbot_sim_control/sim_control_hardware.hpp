@@ -2,14 +2,18 @@
 #define UNISTACKBOT_SIM_CONTROL__SIM_CONTROL_HARDWARE_HPP_
 
 #include "time_codec/stamp_codec.hpp"
+#include "unistackbot_sim_control/sim_backend.hpp"
+#include "unistackbot_sim_control/sim_command_queue.hpp"
+#include "unistackbot_sim_control/sim_control_contract.hpp"
 #include "unistackbot_sim_control/srv/set_feedback_valid.hpp"
+
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <thread>
 #include <vector>
-#include <cmath>
 
 #include "hardware_interface/handle.hpp"
 #include "hardware_interface/hardware_info.hpp"
@@ -19,10 +23,6 @@
 #include "rclcpp/macros.hpp"
 #include "rclcpp/time.hpp"
 #include "rclcpp_lifecycle/state.hpp"
-
-#include "unistackbot_sim_control/sim_backend.hpp"
-#include "unistackbot_sim_control/sim_command_queue.hpp"
-#include "unistackbot_sim_control/sim_control_contract.hpp"
 
 namespace unistackbot_sim_control
 {
@@ -37,7 +37,7 @@ class SimControlHardware : public hardware_interface::SystemInterface
 {
 public:
 	RCLCPP_SHARED_PTR_DEFINITIONS(SimControlHardware)
-	
+
 	//解析 <ros2_control> 块: 接口契约校验 + mimic 解析 + 后端构造; 契约违背硬失败
 	hardware_interface::CallbackReturn on_init(const hardware_interface::HardwareInfo & info) override;
 	// 导出 URDF 状态通道与健康伴生接口
@@ -77,9 +77,9 @@ private:
 	void stateBackend();
 
 	//校验 set_joint_state 并展开为按关节索引的命令 (未知关节/mimic/超限即拒绝, 不入队)
-	[[nodiscard]] bool validateSetState(const std::vector<std::string> & names, const std::vector<double> & positions, 
-		const std::vector<double> & velocities, SimCommand & command, std::string & message);
-	
+	[[nodiscard]] bool
+	validateSetState(const std::vector<std::string> & names, const std::vector<double> & positions, const std::vector<double> & velocities, SimCommand & command, std::string & message);
+
 	//命令入队 (非阻塞; 队列满即拒绝, RT 循环绝不等待)
 	[[nodiscard]] bool enqueueSink(const SimCommand & cmd, std::string & message);
 
@@ -94,27 +94,65 @@ private:
 	std::vector<double> state_position_;
 	std::vector<double> state_velocity_;
 	std::vector<double> state_effort_;
-	std::vector<double> cmd_velocity_, cmd_effort_, target_, anchor_;
-	std::vector<double> feedback_valid_, observed_position_, observed_velocity_, observed_effort_;
+	std::vector<double> cmd_velocity_;
+	std::vector<double> cmd_effort_;
+	std::vector<double> target_;
+	std::vector<double> anchor_;
+	std::vector<double> feedback_valid_;
+	std::vector<double> observed_position_;
+	std::vector<double> observed_velocity_;
+	std::vector<double> observed_effort_;
 	std::vector<bool> fresh_;
 	std::vector<unistackbot_common::SplitUint64> feedback_stamp_;
-	struct Gain {
-		double safe{}, limit{-1}, command{}, applied{}, observed{};
-		bool accepts(double v) const { return v >= 0 && (limit < 0 || v <= limit) && std::isfinite(v); }
-		void reset() { command = applied = observed = safe; }
+	struct Gain
+	{
+		double safe{};
+		double limit{-1};
+		double command{};
+		double applied{};
+		double observed{};
+		bool accepts(double v) const
+		{
+			return v >= 0 && (limit < 0 || v <= limit) && std::isfinite(v);
+		}
+		void reset()
+		{
+			command = applied = observed = safe;
+		}
 	};
-	std::vector<Gain> stiffness_, damping_;
-	struct Sample { double position{}, velocity{}, effort{}; std::uint64_t stamp{}; double kp{}, kd{}; };
-	struct Delay {
+	std::vector<Gain> stiffness_;
+	std::vector<Gain> damping_;
+	struct Sample
+	{
+		double position{};
+		double velocity{};
+		double effort{};
+		std::uint64_t stamp{};
+		double kp{};
+		double kd{};
+	};
+	struct Delay
+	{
 		std::vector<std::vector<Sample>> slots;
 		std::size_t cursor = 0;
-		Sample exchange(std::size_t i, Sample current) {
-			if (!slots.empty()) std::swap(slots[cursor][i], current);
+		Sample exchange(std::size_t i, Sample current)
+		{
+			if (!slots.empty())
+			{
+				std::swap(slots[cursor][i], current);
+			}
 			return current;
 		}
-		void advance() { if (!slots.empty()) cursor = (cursor + 1) % slots.size(); }
+		void advance()
+		{
+			if (!slots.empty())
+			{
+				cursor = (cursor + 1) % slots.size();
+			}
+		}
 	};
-	Delay cmd_delay_, state_delay_;
+	Delay cmd_delay_;
+	Delay state_delay_;
 	rclcpp::Service<srv::SetFeedbackValid>::SharedPtr feedback_service_;
 
 	// 后端 (对内分类: kinematic / 未来 mujoco / ...) (RT)
@@ -124,11 +162,11 @@ private:
 	rclcpp::Node::SharedPtr service_node_;
 	rclcpp::executors::SingleThreadedExecutor::SharedPtr service_executor_;
 	std::thread service_thread_;
-	std::unique_ptr<SimControlServer> server_;              // /sim_control 服务门面
-	SpscRing<SimCommand, kQueueCapacity> cmd_queue_;        // 命令队列 (生产: service 线程 / 消费: RT read)
-	std::atomic<bool> paused_{false};                       // 冻结状态推进 (mimic 仍按源推导)
-	std::atomic<uint32_t> step_requests_{0};                // 暂停期间待处理的单步请求数
-	std::atomic<bool> service_running_{false};              // 服务线程退出旗标 (false 时线程自查退出)
+	std::unique_ptr<SimControlServer> server_;       // /sim_control 服务门面
+	SpscRing<SimCommand, kQueueCapacity> cmd_queue_; // 命令队列 (生产: service 线程 / 消费: RT read)
+	std::atomic<bool> paused_{false};                // 冻结状态推进 (mimic 仍按源推导)
+	std::atomic<uint32_t> step_requests_{0};         // 暂停期间待处理的单步请求数
+	std::atomic<bool> service_running_{false};       // 服务线程退出旗标 (false 时线程自查退出)
 
 	// ---- write()/read() 最终防线 (2026-09-20 阶段0a; 真机驱动同型照抄) ----
 	// 语义: 不论上层控制器是谁, 下发的命令必须合法保守; 反馈状态必须有限可信。
@@ -136,15 +174,15 @@ private:
 	//          "拒绝"分层) → 步长饱和(|Δcmd| ≤ max_velocity·dt)
 	// read():  状态有限性门(异常→保持上一拍+计数) — mock 后端状态自产恒真,
 	//          此门为真机驱动(编码器炸值)预演同型结构
-	std::vector<double> last_cmd_;          // 上一拍已下发命令 (防线基准)
-	std::vector<double> last_state_;        // 上一拍可信状态 (read 门保持基准)
-	uint64_t fault_cmd_nonfinite_{0};       // 计数: 命令非有限
-	uint64_t fault_cmd_clamped_{0};         // 计数: 命令被限位/步长修正
-	uint64_t fault_state_nonfinite_{0};     // 计数: 状态非有限
-	uint64_t guard_cycles_{0};              // 拍计数 (告警节流用)
-	uint64_t last_fault_log_{0};            // 上次告警时的累计故障数 (增量节流基准)
-	bool guard_armed_{false};               // 激活后 arm (首拍建立基准)
+	std::vector<double> last_cmd_;      // 上一拍已下发命令 (防线基准)
+	std::vector<double> last_state_;    // 上一拍可信状态 (read 门保持基准)
+	uint64_t fault_cmd_nonfinite_{0};   // 计数: 命令非有限
+	uint64_t fault_cmd_clamped_{0};     // 计数: 命令被限位/步长修正
+	uint64_t fault_state_nonfinite_{0}; // 计数: 状态非有限
+	uint64_t guard_cycles_{0};          // 拍计数 (告警节流用)
+	uint64_t last_fault_log_{0};        // 上次告警时的累计故障数 (增量节流基准)
+	bool guard_armed_{false};           // 激活后 arm (首拍建立基准)
 };
 
-}  // namespace unistackbot_sim_control
-#endif  // UNISTACKBOT_SIM_CONTROL__SIM_CONTROL_HARDWARE_HPP_
+} // namespace unistackbot_sim_control
+#endif // UNISTACKBOT_SIM_CONTROL__SIM_CONTROL_HARDWARE_HPP_

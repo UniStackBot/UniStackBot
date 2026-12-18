@@ -10,16 +10,18 @@ namespace unistackbot_sim_control
 //关节元数据: 由插件从 <ros2_control> 块解析, 所有后端共用
 struct JointMeta
 {
-	std::string name;                // 关节名 (与 URDF 一致, 索引/校验用)
-	double min{0.0};                 // 位置下限 (rad)
-	double max{0.0};                 // 位置上限 (rad)
-	double max_velocity{0.0};        // rad/s, 独立关节的执行器速度上限
-	int mimic_source{-1};            // -1 = 独立关节; 否则源关节索引
-	double mimic_multiplier{1.0};    // mimic 变换: 位置 = multiplier * 源关节 + offset
-	double mimic_offset{0.0};        // mimic 变换偏置 (rad)
-	bool position_command = false, velocity_command = false, motion = true;
-	bool has_command{true};          // false = state-only 从动关节 (2026-10-20 契约=物理DOF:
-	                                 //   mimic 从指无命令接口, 位置由后端从源推导, 不进命令面)
+	std::string name;             // 关节名 (与 URDF 一致, 索引/校验用)
+	double min{0.0};              // 位置下限 (rad)
+	double max{0.0};              // 位置上限 (rad)
+	double max_velocity{0.0};     // rad/s, 独立关节的执行器速度上限
+	int mimic_source{-1};         // -1 = 独立关节; 否则源关节索引
+	double mimic_multiplier{1.0}; // mimic 变换: 位置 = multiplier * 源关节 + offset
+	double mimic_offset{0.0};     // mimic 变换偏置 (rad)
+	bool position_command = false;
+	bool velocity_command = false;
+	bool motion = true;
+	bool has_command{true}; // false = state-only 从动关节 (2026-10-20 契约=物理DOF:
+							//   mimic 从指无命令接口, 位置由后端从源推导, 不进命令面)
 
 	bool is_mimic() const
 	{
@@ -67,14 +69,20 @@ public:
 	}
 
 	//停 plant (异步后端覆写: 降旗标 + 有界 join; 同步后端继承默认 = 无事可做)
-	virtual void deactivate() {}
+	virtual void deactivate()
+	{
+	}
 
 	//发命令 (宿主 write() 转发): 异步后端覆写为 cmd 下发 plant (对应真机的发总线帧)
 	//同步后端继承默认 = 无事可做 (命令已在 step 中消化)
-	virtual void transmit(const std::vector<double> & /*cmd_position*/) {}
+	virtual void transmit(const std::vector<double> & /*cmd_position*/)
+	{
+	}
 
 	//状态直写 (瞬移/回零): 异步后端覆写为下发 plant; 同步后端继承默认 (宿主数组即 plant 状态)
-	virtual void requestState(const std::vector<double> & /*state_position*/, const std::vector<double> & /*state_velocity*/) {}
+	virtual void requestState(const std::vector<double> & /*state_position*/, const std::vector<double> & /*state_velocity*/)
+	{
+	}
 
 	/*
 	 * 推进仿真一个控制周期 (宿主 read() 内调用, RT 线程)。
@@ -84,5 +92,5 @@ public:
 	virtual void step(const std::vector<double> & cmd_position, std::vector<double> & state_position, std::vector<double> & state_velocity, double dt, bool integrate) = 0;
 };
 
-}  // namespace unistackbot_sim_control
-#endif  // UNISTACKBOT_SIM_CONTROL__SIM_BACKEND_HPP_
+} // namespace unistackbot_sim_control
+#endif // UNISTACKBOT_SIM_CONTROL__SIM_BACKEND_HPP_

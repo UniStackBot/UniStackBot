@@ -1,19 +1,18 @@
 // RViz interactive pose source. Remap ~/target to a PoseStamped consumer.
 // RViz InteractiveMarkers update topic: /ik_target/update.
+#include "ulog/ulog.hpp"
+
 #include <chrono>
 #include <memory>
 #include <string>
 
-#include "rclcpp/rclcpp.hpp"
 #include "geometry_msgs/msg/pose_stamped.hpp"
+#include "interactive_markers/interactive_marker_server.hpp"
+#include "rclcpp/rclcpp.hpp"
 #include "visualization_msgs/msg/interactive_marker.hpp"
 #include "visualization_msgs/msg/interactive_marker_control.hpp"
 #include "visualization_msgs/msg/interactive_marker_feedback.hpp"
 #include "visualization_msgs/msg/marker.hpp"
-
-#include "interactive_markers/interactive_marker_server.hpp"
-
-#include "ulog/ulog.hpp"
 
 using visualization_msgs::msg::InteractiveMarker;
 using visualization_msgs::msg::InteractiveMarkerControl;
@@ -22,13 +21,16 @@ using visualization_msgs::msg::InteractiveMarkerFeedback;
 class IkDemo : public rclcpp::Node
 {
 public:
-	IkDemo() : Node("ik_demo_node") {}
+	IkDemo() : Node("ik_demo_node")
+	{
+	}
 
 	// Called after construction so the marker server can share the ROS node.
 	bool start()
 	{
 		const auto base = declare_parameter<std::string>("base_link", "");
-		if (base.empty()) {
+		if (base.empty())
+		{
 			ULOG_ERROR("provide --ros-args -p base_link:=<frame>");
 			return false;
 		}
@@ -39,9 +41,14 @@ public:
 		server_ = std::make_shared<interactive_markers::InteractiveMarkerServer>("ik_target", shared_from_this());
 		// feedback 走裸订阅 (server 的 setCallback 分发链实测未触发, 2026-09-17;
 		// 裸订阅早期验证可行。同一话题两个订阅者互不干扰)
-		feedback_sub_ = create_subscription<InteractiveMarkerFeedback>("/ik_target/feedback", 10, [this, base](const InteractiveMarkerFeedback::SharedPtr fb)
+		feedback_sub_ = create_subscription<InteractiveMarkerFeedback>(
+			"/ik_target/feedback", 10,
+			[this, base](const InteractiveMarkerFeedback::SharedPtr fb)
 			{
-				if (fb->event_type != InteractiveMarkerFeedback::POSE_UPDATE) {return;}
+				if (fb->event_type != InteractiveMarkerFeedback::POSE_UPDATE)
+				{
+					return;
+				}
 				// 拖动目标节流记录 (500ms 一条; 全记录会 20Hz 刷屏)
 				const auto now = this->now();
 				if ((now - last_fb_log_).seconds() > 0.5)
@@ -103,9 +110,14 @@ public:
 		server_->applyChanges();
 
 		// 每秒摘要
-		stat_timer_ = create_wall_timer(std::chrono::seconds(1), [this]()
+		stat_timer_ = create_wall_timer(
+			std::chrono::seconds(1),
+			[this]()
 			{
-				if (n_sent_ == 0) {return;}
+				if (n_sent_ == 0)
+				{
+					return;
+				}
 				ULOG_INFO("[统计] 目标流 %u 条/s", n_sent_);
 				n_sent_ = 0;
 			});
@@ -124,15 +136,15 @@ private:
 
 int main(int argc, char ** argv)
 {
-	// ulog: 终端 sink 恒开 (launch 捕获 stdout)
-	unistackbot_common::ulog_config cfg{};
-	cfg.console = true;
-	unistackbot_common::ulog_init(cfg);
+	unistackbot_common::ULogSession log_session;
+	log_session.startConsole();
 	rclcpp::init(argc, argv);
 	auto node = std::make_shared<IkDemo>();
 	const bool ready = node->start();
-	if (ready) {rclcpp::spin(node);}
+	if (ready)
+	{
+		rclcpp::spin(node);
+	}
 	rclcpp::shutdown();
-	unistackbot_common::ulog_shutdown();
 	return ready ? 0 : 1;
 }

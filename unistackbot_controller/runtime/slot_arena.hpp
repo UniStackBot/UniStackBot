@@ -2,20 +2,27 @@
 #include "rt_tune/rt_tune.hpp"
 #include "sp_latest/spsc_exchange_buffer.hpp"
 #include "sp_ring/sp_ring.hpp"
+#include "unistackbot_algorithm/control/types.hpp"
+
 #include <cstring>
 #include <memory>
 #include <vector>
-#include "unistackbot_algorithm/control/types.hpp"
 
 namespace unistackbot_controller
 {
-enum class ExecutionMode : std::uint8_t { kAsyncWorker = 0, kInlineRt = 1 };
+enum class ExecutionMode : std::uint8_t
+{
+	kAsyncWorker = 0,
+	kInlineRt = 1
+};
 
 struct RuntimeCapacityConfig
 {
 	ExecutionMode execution_mode = ExecutionMode::kAsyncWorker;
 	std::uint64_t inline_rt_budget_ns = 0;
-	std::size_t resource_capacity = 0, observation_capacity = 0, end_effector_capacity = 0;
+	std::size_t resource_capacity = 0;
+	std::size_t observation_capacity = 0;
+	std::size_t end_effector_capacity = 0;
 	std::size_t interface_ref_capacity = 0;
 	std::size_t command_queue_depth = unistackbot_algorithm::kDefaultCommandQueueDepth;
 	std::size_t max_plan_results_per_cycle = 8;
@@ -32,7 +39,10 @@ struct ObservationSlot
 
 struct OutputTiming
 {
-	std::uint64_t used_snapshot_id{}, obs_stamp_ns{}, step_start_ns{}, step_end_ns{};
+	std::uint64_t used_snapshot_id{};
+	std::uint64_t obs_stamp_ns{};
+	std::uint64_t step_start_ns{};
+	std::uint64_t step_end_ns{};
 };
 
 struct OutputSlot
@@ -50,7 +60,7 @@ struct OutputSlot
 		meta.plan_results = {plans.data(), 0, plans.size()};
 		meta.events = {events.data(), 0, events.size()};
 	}
-	template<class T> static bool matches(unistackbot_algorithm::MutableSpan<T> view, const std::vector<T> & buf)
+	template <class T> static bool matches(unistackbot_algorithm::MutableSpan<T> view, const std::vector<T> & buf)
 	{
 		return view.data == buf.data() && view.capacity == buf.size() && view.count <= buf.size();
 	}
@@ -70,9 +80,12 @@ struct CommandSlot
 	std::vector<unistackbot_algorithm::InterfaceReference> direct_refs;
 	std::vector<unistackbot_algorithm::EndEffectorTarget> targets;
 	std::vector<unistackbot_algorithm::EndEffectorOffset> offsets;
-	template<class T> static void copy(unistackbot_algorithm::Span<T> & span, T * dest)
+	template <class T> static void copy(unistackbot_algorithm::Span<T> & span, T * dest)
 	{
-		if (span.count) std::memcpy(dest, span.data, span.count * sizeof(T));
+		if (span.count)
+		{
+			std::memcpy(dest, span.data, span.count * sizeof(T));
+		}
 		span.data = dest;
 	}
 	void assign(const unistackbot_algorithm::AlgorithmCommand & input)

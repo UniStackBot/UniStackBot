@@ -1,6 +1,9 @@
 #ifndef UNISTACKBOT_SIM_CONTROL__SIM_CONTROL_CONTRACT_HPP_
 #define UNISTACKBOT_SIM_CONTROL__SIM_CONTROL_CONTRACT_HPP_
 
+#include "unistackbot_interface/joint_capacity.hpp"
+#include "unistackbot_sim_control/srv/set_joint_state.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -12,8 +15,6 @@
 
 #include "rclcpp/rclcpp.hpp"
 #include "std_srvs/srv/trigger.hpp"
-#include "unistackbot_interface/joint_capacity.hpp"
-#include "unistackbot_sim_control/srv/set_joint_state.hpp"
 
 namespace unistackbot_sim_control
 {
@@ -32,12 +33,12 @@ using unistackbot_interface::kMaxJoints;
 
 enum class SimCmdType : uint8_t
 {
-	RESET = 0,       // 全部非 mimic 关节回零, 速度清零
-	SET_STATE = 1,   // 瞬移到指定状态 (mask 标记生效关节)
-	PAUSE = 2,       // 冻结状态推进
-	RESUME = 3,      // 恢复推进
+	RESET = 0,     // 全部非 mimic 关节回零, 速度清零
+	SET_STATE = 1, // 瞬移到指定状态 (mask 标记生效关节)
+	PAUSE = 2,     // 冻结状态推进
+	RESUME = 3,    // 恢复推进
 	SET_VALID = 5,
-	STEP = 4,        // 暂停状态下推进一步
+	STEP = 4, // 暂停状态下推进一步
 };
 
 // 定长 POD 命令 —— 无锁队列要求可平凡拷贝 (队列本体 sp_ring.hpp 处另有元素级断言)。
@@ -45,10 +46,10 @@ enum class SimCmdType : uint8_t
 struct SimCommand
 {
 	SimCmdType type{SimCmdType::RESET};
-	uint32_t count{0};    // 关节总数快照 (圈定索引范围, 生效与否看 mask)
-// **形态挂账 (2026-10-21 组合模型复审)**: 定长数组住 SpscRing (无锁队列元素须
-// POD 定长——memcpy 语义); 动态化需 ring 改造 (新原语), 触发器 = 仿真需求超
-// 32 关节机型立项 (当前最大 r1_pro 21, 覆盖有余)。
+	uint32_t count{0}; // 关节总数快照 (圈定索引范围, 生效与否看 mask)
+						// **形态挂账 (2026-10-21 组合模型复审)**: 定长数组住 SpscRing (无锁队列元素须
+						// POD 定长——memcpy 语义); 动态化需 ring 改造 (新原语), 触发器 = 仿真需求超
+						// 32 关节机型立项 (当前最大 r1_pro 21, 覆盖有余)。
 	std::array<uint8_t, kMaxJoints> mask{};
 	std::array<double, kMaxJoints> positions{};
 	std::array<double, kMaxJoints> velocities{};
@@ -108,8 +109,8 @@ public:
 	 * 校验通过后由实现方把请求展开成命令 (mask/positions/velocities 按关节索引填充)。
 	 * 返回 false + 原因时命令不会入队。
 	 */
-	using SetStateValidator = std::function<bool(const std::vector<std::string> & names, const std::vector<double> & positions, const std::vector<double> & velocities, SimCommand & command,
-		std::string & message)>;
+	using SetStateValidator =
+		std::function<bool(const std::vector<std::string> & names, const std::vector<double> & positions, const std::vector<double> & velocities, SimCommand & command, std::string & message)>;
 
 	//创建五个 /sim_control/* 服务 (同一互斥组, 回调串行)
 	SimControlServer(const rclcpp::Node::SharedPtr & node, Sink sink, SetStateValidator validate_set_state)
@@ -150,9 +151,9 @@ public:
 	}
 
 private:
-	rclcpp::CallbackGroup::SharedPtr callback_group_;    // 互斥组: 五服务串行 → 队列单生产者保证
-	std::vector<rclcpp::ServiceBase::SharedPtr> services_;   // 服务句柄 (成员保活, 析构即下线)
+	rclcpp::CallbackGroup::SharedPtr callback_group_;      // 互斥组: 五服务串行 → 队列单生产者保证
+	std::vector<rclcpp::ServiceBase::SharedPtr> services_; // 服务句柄 (成员保活, 析构即下线)
 };
 
-}  // namespace unistackbot_sim_control
-#endif  // UNISTACKBOT_SIM_CONTROL__SIM_CONTROL_CONTRACT_HPP_
+} // namespace unistackbot_sim_control
+#endif // UNISTACKBOT_SIM_CONTROL__SIM_CONTROL_CONTRACT_HPP_

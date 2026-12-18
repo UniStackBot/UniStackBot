@@ -1,10 +1,10 @@
 #ifndef UNISTACKBOT_SIM_CONTROL__BACKEND_KINEMATIC_HPP_
 #define UNISTACKBOT_SIM_CONTROL__BACKEND_KINEMATIC_HPP_
 
+#include "unistackbot_sim_control/sim_backend.hpp"
+
 #include <string>
 #include <vector>
-
-#include "unistackbot_sim_control/sim_backend.hpp"
 
 namespace unistackbot_sim_control
 {
@@ -26,8 +26,8 @@ public:
 	void transmit(const std::vector<double> & cmd_position) override;
 
 private:
-	std::vector<unistackbot_sim_control::JointMeta> joints_;   // 元数据副本 (限位/速度饱和的执行依据)
+	std::vector<unistackbot_sim_control::JointMeta> joints_; // 元数据副本 (限位/速度饱和的执行依据)
 };
 
-}  // namespace unistackbot_sim_control
-#endif  // UNISTACKBOT_SIM_CONTROL__BACKEND_KINEMATIC_HPP_
+} // namespace unistackbot_sim_control
+#endif // UNISTACKBOT_SIM_CONTROL__BACKEND_KINEMATIC_HPP_

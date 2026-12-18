@@ -19,6 +19,8 @@
  *   disabled_policy 选择 stop 或 hold_position，未指定时采用装配器策略。
  */
 #include "time_codec/stamp_codec.hpp"
+#include "unistackbot_bus/master_base.hpp"
+
 #include <memory>
 #include <string>
 #include <vector>
@@ -27,7 +29,6 @@
 #include "hardware_interface/types/hardware_interface_return_values.hpp"
 #include "rclcpp/macros.hpp"
 #include "rclcpp_lifecycle/state.hpp"
-#include "unistackbot_bus/master_base.hpp"
 
 namespace unistackbot_robot_system
 {
@@ -37,22 +38,16 @@ class RobotSystem : public hardware_interface::SystemInterface
 public:
 	RCLCPP_SHARED_PTR_DEFINITIONS(RobotSystem)
 
-	[[nodiscard]] hardware_interface::CallbackReturn on_init(
-		const hardware_interface::HardwareInfo & info) override;
-	[[nodiscard]] hardware_interface::CallbackReturn on_configure(
-		const rclcpp_lifecycle::State & previous_state) override;
-	[[nodiscard]] hardware_interface::CallbackReturn on_activate(
-		const rclcpp_lifecycle::State & previous_state) override;
-	[[nodiscard]] hardware_interface::CallbackReturn on_deactivate(
-		const rclcpp_lifecycle::State & previous_state) override;
+	[[nodiscard]] hardware_interface::CallbackReturn on_init(const hardware_interface::HardwareInfo & info) override;
+	[[nodiscard]] hardware_interface::CallbackReturn on_configure(const rclcpp_lifecycle::State & previous_state) override;
+	[[nodiscard]] hardware_interface::CallbackReturn on_activate(const rclcpp_lifecycle::State & previous_state) override;
+	[[nodiscard]] hardware_interface::CallbackReturn on_deactivate(const rclcpp_lifecycle::State & previous_state) override;
 
 	[[nodiscard]] std::vector<hardware_interface::StateInterface> export_state_interfaces() override;
 	[[nodiscard]] std::vector<hardware_interface::CommandInterface> export_command_interfaces() override;
 
-	[[nodiscard]] hardware_interface::return_type read(
-		const rclcpp::Time & time, const rclcpp::Duration & period) override;
-	[[nodiscard]] hardware_interface::return_type write(
-		const rclcpp::Time & time, const rclcpp::Duration & period) override;
+	[[nodiscard]] hardware_interface::return_type read(const rclcpp::Time & time, const rclcpp::Duration & period) override;
+	[[nodiscard]] hardware_interface::return_type write(const rclcpp::Time & time, const rclcpp::Duration & period) override;
 
 	// 组合根: 链接全部已知总线的工厂注册 (加总线 = 加一行; 本地节点 cpp 内实现)
 	static void registerKnownBuses();
@@ -67,15 +62,28 @@ private:
 	std::vector<unistackbot_common::SplitUint64> sensor_stamp_;
 	std::string bus_name_;
 	bool export_bus_state_{false};
-	double bus_state_value_{0.0}, bus_clock_domain_{0.0};  // ClockDomain::kMonotonic
+	double bus_state_value_{0.0};
+	double bus_clock_domain_{0.0}; // ClockDomain::kMonotonic
 	std::uint64_t bus_sequence_{0};
 	unistackbot_common::SplitUint64 bus_seq_;
-	double wait_ready_s_{0.0};   // >0: on_activate 等总线 state() 离开 kUnknown + 发使能意图; 0=不等
+	double wait_ready_s_{0.0}; // >0: on_activate 等总线 state() 离开 kUnknown + 发使能意图; 0=不等
 	std::vector<unistackbot_protocol::NodeCommand> cmd_tx_;
-	std::vector<double> cmd_pos_, cmd_vel_, cmd_eff_;
-	std::vector<bool> has_cmd_pos_, has_cmd_vel_, has_cmd_eff_, has_cmd_kp_, has_cmd_kd_;
-	std::vector<double> default_kp_, default_kd_, cmd_kp_, cmd_kd_, max_kp_, max_kd_;
-	struct GainLog {
+	std::vector<double> cmd_pos_;
+	std::vector<double> cmd_vel_;
+	std::vector<double> cmd_eff_;
+	std::vector<bool> has_cmd_pos_;
+	std::vector<bool> has_cmd_vel_;
+	std::vector<bool> has_cmd_eff_;
+	std::vector<bool> has_cmd_kp_;
+	std::vector<bool> has_cmd_kd_;
+	std::vector<double> default_kp_;
+	std::vector<double> default_kd_;
+	std::vector<double> cmd_kp_;
+	std::vector<double> cmd_kd_;
+	std::vector<double> max_kp_;
+	std::vector<double> max_kd_;
+	struct GainLog
+	{
 		GainLog();
 		~GainLog();
 	};
@@ -86,18 +94,19 @@ private:
 	std::vector<double> state_vel_;
 	std::vector<double> state_eff_;
 	std::vector<double> valid_;
-	std::vector<std::uint64_t> last_valid_ns_, sensor_last_valid_ns_;
+	std::vector<std::uint64_t> last_valid_ns_;
+	std::vector<std::uint64_t> sensor_last_valid_ns_;
 	std::uint64_t feedback_timeout_ns_ = 0;
 	std::vector<unistackbot_common::SplitUint64> stamp_;
 	std::vector<std::string> joint_names_;
 	std::vector<std::string> logical_names_;
 	std::vector<std::size_t> logical_phys_;
-	std::vector<bool> motion_;     // 运动权限 (URDF param; 缺省 false 安全缺省)
-	std::vector<bool> anchor_ok_;  // 已见首帧反馈 (实测位锚定可用; 禁"未知零值当目标")
-	std::vector<bool> seeded_;     // A批 R1: 首份有效快照已播种命令锚点 (=实测位)
+	std::vector<bool> motion_;    // 运动权限 (URDF param; 缺省 false 安全缺省)
+	std::vector<bool> anchor_ok_; // 已见首帧反馈 (实测位锚定可用; 禁"未知零值当目标")
+	std::vector<bool> seeded_;    // A批 R1: 首份有效快照已播种命令锚点 (=实测位)
 	std::vector<unistackbot_bus::DisabledHoldPolicy> disabled_policy_;
-	std::vector<double> cruise_;  // 无速度通道时使用 max_velocity
+	std::vector<double> cruise_; // 无速度通道时使用 max_velocity
 };
 
-}  // namespace unistackbot_robot_system
-#endif  // UNISTACKBOT_ROBOT_SYSTEM__ROBOT_SYSTEM_HPP_
+} // namespace unistackbot_robot_system
+#endif // UNISTACKBOT_ROBOT_SYSTEM__ROBOT_SYSTEM_HPP_

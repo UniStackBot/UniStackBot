@@ -3,58 +3,71 @@
 // (echo 绑定发起事务号, 已停换号不再 echo) → Resume 清闩不重放 → 观测失效受控停
 // → deactivate 预算 (超时保留所有权)。MOS setBody 兼容: 绝对高度 + rate 语义
 // (rate=0 = 零速保持, 不除零不误拒)。首用腰 1 轴 (metre); 资源/单位不写死。
+#include "../joint_position_adapter.hpp"
+
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <deque>
-#include <array>
+#include <fstream>
 #include <string>
 #include <vector>
-
-#include "../joint_position_adapter.hpp"
 
 // Linker wrappers observe allocations originating in the adapter and bundled OTG.
 static std::size_t heap_calls = 0;
 extern "C" void * __real__Znwm(std::size_t);
 extern "C" void * __real__Znam(std::size_t);
 extern "C" void * __real_malloc(std::size_t);
-extern "C" void * __wrap__Znwm(std::size_t n) { ++heap_calls; return __real__Znwm(n); }
-extern "C" void * __wrap__Znam(std::size_t n) { ++heap_calls; return __real__Znam(n); }
-extern "C" void * __wrap_malloc(std::size_t n) { ++heap_calls; return __real_malloc(n); }
+extern "C" void * __wrap__Znwm(std::size_t n)
+{
+	++heap_calls;
+	return __real__Znwm(n);
+}
+extern "C" void * __wrap__Znam(std::size_t n)
+{
+	++heap_calls;
+	return __real__Znam(n);
+}
+extern "C" void * __wrap_malloc(std::size_t n)
+{
+	++heap_calls;
+	return __real_malloc(n);
+}
 
 namespace
 {
 int g_fail = 0;
 
-#define CHECK(cond)                                                          \
-	do {                                                                     \
-		if (!(cond))                                                         \
-		{                                                                    \
-			++g_fail;                                                        \
-			std::fprintf(stderr, "[FAIL] L%d: %s\n", __LINE__, #cond);       \
-		}                                                                    \
+#define CHECK(cond)                                                                                                                                                                                    \
+	do                                                                                                                                                                                                 \
+	{                                                                                                                                                                                                  \
+		if (!(cond))                                                                                                                                                                                   \
+		{                                                                                                                                                                                              \
+			++g_fail;                                                                                                                                                                                  \
+			std::fprintf(stderr, "[FAIL] L%d: %s\n", __LINE__, #cond);                                                                                                                                 \
+		}                                                                                                                                                                                              \
 	} while (false)
 
-#define CHECK_EQ_MSG(a, b, msg)                                              \
-	do {                                                                     \
-		if (!((a) == (b)))                                                   \
-		{                                                                    \
-			++g_fail;                                                        \
-			std::fprintf(stderr, "[FAIL] L%d: %s (%g vs %g)\n",              \
-				__LINE__, (msg), static_cast<double>(a), static_cast<double>(b)); \
-		}                                                                    \
+#define CHECK_EQ_MSG(a, b, msg)                                                                                                                                                                        \
+	do                                                                                                                                                                                                 \
+	{                                                                                                                                                                                                  \
+		if (!((a) == (b)))                                                                                                                                                                             \
+		{                                                                                                                                                                                              \
+			++g_fail;                                                                                                                                                                                  \
+			std::fprintf(stderr, "[FAIL] L%d: %s (%g vs %g)\n", __LINE__, (msg), static_cast<double>(a), static_cast<double>(b));                                                                      \
+		}                                                                                                                                                                                              \
 	} while (false)
 
 using namespace unistackbot_algorithm;
 
-constexpr const char * kJoint = "body_joint";   // MOS 升降内部名; 适配器按配置资源表消费
+constexpr const char * kJoint = "body_joint"; // MOS 升降内部名; 适配器按配置资源表消费
 constexpr double kMin = -0.3;
 constexpr double kMax = 0.5;
-constexpr double kVMax = 0.1;          // m/s (URDF max_velocity)
-constexpr double kAnchor = 0.35;       // 非零实测锚定
-constexpr double kDt = 0.002;          // 500Hz
+constexpr double kVMax = 0.1;    // m/s (URDF max_velocity)
+constexpr double kAnchor = 0.35; // 非零实测锚定
+constexpr double kDt = 0.002;    // 500Hz
 
 // 私有配置 (机型资产; 由装配器派生, 测试内联写出同 schema)
 std::string writeConfigYaml(const std::string & path)
@@ -62,16 +75,14 @@ std::string writeConfigYaml(const std::string & path)
 	std::ofstream f(path);
 	f << "schema: joint_position_algorithm/1\n";
 	f << "joints:\n";
-	f << "  " << kJoint << ": {unit: metre, min: " << kMin << ", max: " << kMax
-		<< ", max_velocity: " << kVMax << "}\n";
+	f << "  " << kJoint << ": {unit: metre, min: " << kMin << ", max: " << kMax << ", max_velocity: " << kVMax << "}\n";
 	f << "otg:\n  max_acceleration: 0.3\n  max_jerk: 1.0\n  max_target_jump: 0.02\n";
 	f.close();
 	return path;
 }
 
 // Test views remain valid across helper returns and subsequent calls.
-template<class T, std::size_t N>
-T * fixture()
+template <class T, std::size_t N> T * fixture()
 {
 	static std::deque<std::array<T, N>> storage;
 	return storage.emplace_back().data();
@@ -141,7 +152,7 @@ AlgorithmCommand makeServoCmd(double target, double rate)
 {
 	AlgorithmCommand c{};
 	c.type = CommandType::kJointServo;
-	c.request_id.bytes[0] = 0x2B;   // 非零身份 (uuidZero 拒)
+	c.request_id.bytes[0] = 0x2B; // 非零身份 (uuidZero 拒)
 	auto * joint_targets = fixture<ResourceName, 1>();
 	c.joint_targets = {joint_targets, 1};
 	std::snprintf(joint_targets[0], kMaxResourceName, "%s", kJoint);
@@ -185,8 +196,7 @@ CycleInput makeCycleInput(const ObservationView & obs, std::uint64_t stop_tx = 0
 }
 
 // 推进 n 拍; 返回末拍; 取样最大参考偏差与状态变化
-CycleOutput stepN(ControlAlgorithm & alg, const ObservationView & obs, int n,
-	std::uint64_t stop_tx = 0)
+CycleOutput stepN(ControlAlgorithm & alg, const ObservationView & obs, int n, std::uint64_t stop_tx = 0)
 {
 	CycleOutput last{};
 	const auto buffer = outputBuffer();
@@ -229,16 +239,18 @@ void testSixtyAxes()
 	const char * path = "/tmp/p2a1_sixty_axis.yaml";
 	std::ofstream yaml(path);
 	yaml << "schema: joint_position_algorithm/1\njoints:\n";
-	for (std::size_t i = 0; i < axes; ++i) {
+	for (std::size_t i = 0; i < axes; ++i)
+	{
 		std::snprintf(names[i], sizeof(ResourceName), "joint%zu", i);
 		yaml << "  " << names[i] << ": {unit: rad, min: -1, max: 1, max_velocity: 1}\n";
-		makeBindings(bindings + 2*i);
-		for (auto j : {2*i, 2*i+1}) {
+		makeBindings(bindings + 2 * i);
+		for (auto j : {2 * i, 2 * i + 1})
+		{
 			std::strcpy(bindings[j].resource, names[i]);
 			fields[j] = {0., true, true, 1, 1};
 		}
-		bindings[2*i].unit = Unit::kRad;
-		bindings[2*i+1].unit = Unit::kRadPerS;
+		bindings[2 * i].unit = Unit::kRad;
+		bindings[2 * i + 1].unit = Unit::kRadPerS;
 		targets[i] = .01;
 	}
 	yaml << "otg: {max_acceleration: 1, max_jerk: 2, max_target_jump: 0.02}\n";
@@ -247,14 +259,14 @@ void testSixtyAxes()
 	cfg.command_resources = {names, axes};
 	std::vector<std::uint8_t> masks(axes, 1);
 	cfg.command_channel_masks = {masks.data(), masks.size()};
-	cfg.observation_bindings = {bindings, axes*2};
+	cfg.observation_bindings = {bindings, axes * 2};
 	JointPositionAdapter alg;
 	masks.back() = kChannelMaskVelocity;
 	CHECK(alg.configure(cfg).code == Status::kInvalid);
 	masks.back() = kChannelMaskPosition;
 	CHECK(alg.configure(cfg).capabilities.rt_safe);
 	auto obs = makeObservation(0, 0, true);
-	obs.fields = {fields, axes*2};
+	obs.fields = {fields, axes * 2};
 	CHECK(alg.activate(obs).code == Status::kOk);
 	auto cmd = makeServoCmd(.01, .8);
 	cmd.joint_targets = {names, axes};
@@ -263,14 +275,17 @@ void testSixtyAxes()
 	CHECK(alg.submit(cmd, obs).kind == AdmissionKind::kAccepted);
 	CycleOutput out{};
 	out.refs = {refs, 0, axes};
-	for (int n = 0; n < 500; ++n) {
+	for (int n = 0; n < 500; ++n)
+	{
 		out.refs.count = 0;
 		CHECK(alg.step(makeCycleInput(obs), out) != StepResult::kFault);
 	}
 	CHECK(heap_calls == before);
 	CHECK(out.refs.count == axes);
 	for (std::size_t i = 0; i < axes; ++i)
+	{
 		CHECK(refs[i].resource_index == i && std::abs(refs[i].value - targets[i]) < 1e-6);
+	}
 	std::printf("60-axis adapter, submit + 500 steps, heap calls = %zu\n", heap_calls - before);
 }
 
@@ -285,10 +300,10 @@ void testConfigureAndCapabilities()
 	CHECK(r.capabilities.supports[static_cast<std::size_t>(CommandType::kJointServo)]);
 	CHECK(r.capabilities.supports[static_cast<std::size_t>(CommandType::kStop)]);
 	CHECK(r.capabilities.supports[static_cast<std::size_t>(CommandType::kResume)]);
-	CHECK(r.capabilities.supports[static_cast<std::size_t>(CommandType::kLinearServo)]);  // 单轴+metre
+	CHECK(r.capabilities.supports[static_cast<std::size_t>(CommandType::kLinearServo)]); // 单轴+metre
 	CHECK(!r.capabilities.supports[static_cast<std::size_t>(CommandType::kCartesianServo)]);
 	CHECK(!r.capabilities.supports[static_cast<std::size_t>(CommandType::kJointPlan)]);
-	CHECK(!r.capabilities.frozen_non_commanded_joints);   // 冻结能力诚实 false
+	CHECK(!r.capabilities.frozen_non_commanded_joints); // 冻结能力诚实 false
 	CHECK_EQ_MSG(r.capabilities.atomic_groups.count, 1u, "单原子组");
 	CHECK_EQ_MSG(r.capabilities.atomic_groups[0].resources.count, 1u, "原子组 = 全资源");
 	CHECK(!r.capabilities.atomic_groups[0].splittable);
@@ -314,23 +329,19 @@ void testConfigureAndCapabilities()
 	// 负例: 缺 otg (机型资产必填, 无默认)
 	{
 		std::ofstream f("/tmp/d3b_cfg_no_otg.yaml");
-		f << "schema: joint_position_algorithm/1\njoints:\n  " << kJoint
-			<< ": {unit: metre, min: -0.3, max: 0.5, max_velocity: 0.1}\n";
+		f << "schema: joint_position_algorithm/1\njoints:\n  " << kJoint << ": {unit: metre, min: -0.3, max: 0.5, max_velocity: 0.1}\n";
 		f.close();
 		JointPositionAdapter a3;
-		CHECK_EQ_MSG(a3.configure(makeConfig("/tmp/d3b_cfg_no_otg.yaml")).code, Status::kInvalid,
-			"缺 otg = kInvalid");
+		CHECK_EQ_MSG(a3.configure(makeConfig("/tmp/d3b_cfg_no_otg.yaml")).code, Status::kInvalid, "缺 otg = kInvalid");
 	}
 	// 负例: unit 词表外
 	{
 		std::ofstream f("/tmp/d3b_cfg_bad_unit.yaml");
-		f << "schema: joint_position_algorithm/1\njoints:\n  " << kJoint
-			<< ": {unit: height, min: -0.3, max: 0.5, max_velocity: 0.1}\n"
-			<< "otg:\n  max_acceleration: 0.3\n  max_jerk: 1.0\n";
+		f << "schema: joint_position_algorithm/1\njoints:\n  " << kJoint << ": {unit: height, min: -0.3, max: 0.5, max_velocity: 0.1}\n"
+		<< "otg:\n  max_acceleration: 0.3\n  max_jerk: 1.0\n";
 		f.close();
 		JointPositionAdapter a4;
-		CHECK_EQ_MSG(a4.configure(makeConfig("/tmp/d3b_cfg_bad_unit.yaml")).code, Status::kInvalid,
-			"unit 词表外 = kInvalid");
+		CHECK_EQ_MSG(a4.configure(makeConfig("/tmp/d3b_cfg_bad_unit.yaml")).code, Status::kInvalid, "unit 词表外 = kInvalid");
 	}
 	// 负例: 绑定缺 position (锚定必需)
 	{
@@ -351,10 +362,8 @@ void testAnchorAndHold()
 	JointPositionAdapter alg;
 	CHECK_EQ_MSG(alg.configure(makeConfig(yaml.c_str())).code, Status::kOk, "configure");
 	// 无锚拒激活
-	CHECK_EQ_MSG(alg.activate(makeObservation(kAnchor, 0.0, false)).code, Status::kNotReady,
-		"anchor_valid=false = kNotReady");
-	CHECK_EQ_MSG(alg.activate(makeObservation(kAnchor, 0.0, true)).code, Status::kOk,
-		"非零锚定激活");
+	CHECK_EQ_MSG(alg.activate(makeObservation(kAnchor, 0.0, false)).code, Status::kNotReady, "anchor_valid=false = kNotReady");
+	CHECK_EQ_MSG(alg.activate(makeObservation(kAnchor, 0.0, true)).code, Status::kOk, "非零锚定激活");
 	// 无目标不跳零: 保持实测位
 	const CycleOutput out = stepN(alg, makeObservation(kAnchor, 0.0, true), 50);
 	CHECK_EQ_MSG(out.refs.count, 1u, "参考输出");
@@ -394,14 +403,13 @@ void testServoTargetAndLimits()
 		CHECK_EQ_MSG(mid.state, AlgorithmState::kRunning, "运动态 kRunning");
 		CHECK_EQ_MSG(mid.output_epoch, epoch, "epoch = 受理命令代次");
 		const double mid_ref = refOf(mid);
-		CHECK(mid_ref < kAnchor && mid_ref > 0.15);   // 朝目标推进, 未到未越
+		CHECK(mid_ref < kAnchor && mid_ref > 0.15); // 朝目标推进, 未到未越
 		CycleOutput settled = stepN(alg, makeObservation(0.15, 0.0, true), 4000);
 		CHECK(std::fabs(refOf(settled) - 0.15) < 1e-6);
 		CHECK_EQ_MSG(settled.state, AlgorithmState::kReady, "到达后 kReady");
 		// 静止后保持: 无新输出 (参考序不变), 反馈继续也不因轮询续期
 		CycleOutput fin = stepN(alg, makeObservation(0.15, 0.0, true), 100);
-		CHECK_EQ_MSG(fin.reference_sequence, settled.reference_sequence,
-			"静止后无新输出, 参考序不变");
+		CHECK_EQ_MSG(fin.reference_sequence, settled.reference_sequence, "静止后无新输出, 参考序不变");
 	}
 	// 限位钳兜底: OTG 输出永不出 [min, max]
 	{
@@ -424,7 +432,7 @@ void testLinearServoCompat()
 		const Admission a = alg.submit(makeLinearCmd(0.1, 0.0), makeObservation(kAnchor, 0.0, true));
 		CHECK_EQ_MSG(a.kind, AdmissionKind::kAccepted, "rate=0 线性受理");
 		const CycleOutput out = stepN(alg, makeObservation(kAnchor, 0.0, true), 100);
-		CHECK(std::fabs(refOf(out) - kAnchor) < 1e-12);   // 不动
+		CHECK(std::fabs(refOf(out) - kAnchor) < 1e-12); // 不动
 		CHECK_EQ_MSG(out.state, AlgorithmState::kReady, "保持态");
 	}
 	// 正常: 绝对高度 0.2 @ rate 0.4
@@ -439,7 +447,7 @@ void testLinearServoCompat()
 		const Admission a = alg.submit(makeLinearCmd(0.8, 0.5), makeObservation(0.2, 0.0, true));
 		CHECK_EQ_MSG(a.kind, AdmissionKind::kAccepted, "越界线性 = 钳位受理 (不拒)");
 		CycleOutput fin = stepN(alg, makeObservation(0.5, 0.0, true), 5000);
-		CHECK(refOf(fin) < kMax);   // 半开上界 0.49999
+		CHECK(refOf(fin) < kMax); // 半开上界 0.49999
 		CHECK(refOf(fin) > kMax - 1e-4);
 	}
 }
@@ -456,8 +464,7 @@ void testStopTransactionAndResume()
 	CHECK_EQ_MSG(moving.state, AlgorithmState::kRunning, "运动中");
 	// 停止闸内拒运动
 	{
-		(void)alg.submit(makeSimpleCmd(CommandType::kStop),
-			makeObservation(0.3, 0.0, true));
+		(void)alg.submit(makeSimpleCmd(CommandType::kStop), makeObservation(0.3, 0.0, true));
 		CycleOutput braking = stepN(alg, makeObservation(0.3, 0.0, true), 5, 777);
 		CHECK_EQ_MSG(braking.state, AlgorithmState::kStopping, "制动态");
 		CHECK_EQ_MSG(braking.output_class, OutputClass::kBraking, "Braking 输出类");
@@ -492,12 +499,11 @@ void testStopTransactionAndResume()
 		CHECK_EQ_MSG(held2.stop_transaction_id_echo, 0u, "已停换号不 echo");
 		CHECK(std::fabs(refOf(held2) - hold_ref) < 1e-12);
 		// Resume 清闩: 不重放旧目标 (0.0), 保持当前位; 新目标才动
-		const Admission r = alg.submit(makeSimpleCmd(CommandType::kResume),
-			makeObservation(0.3, 0.0, true));
+		const Admission r = alg.submit(makeSimpleCmd(CommandType::kResume), makeObservation(0.3, 0.0, true));
 		CHECK_EQ_MSG(r.kind, AdmissionKind::kAccepted, "Resume 受理");
 		CycleOutput resumed = stepN(alg, makeObservation(0.3, 0.0, true), 50);
 		CHECK_EQ_MSG(resumed.state, AlgorithmState::kReady, "恢复后 Ready");
-		CHECK(std::fabs(refOf(resumed) - hold_ref) < 1e-12);   // 旧目标 0.0 未重放
+		CHECK(std::fabs(refOf(resumed) - hold_ref) < 1e-12); // 旧目标 0.0 未重放
 		// 新目标恢复运动
 		(void)alg.submit(makeServoCmd(hold_ref, 0.5), makeObservation(0.3, 0.0, true));
 		(void)stepN(alg, makeObservation(hold_ref, 0.0, true), 2000);
@@ -516,7 +522,7 @@ void testObsLossControlledStop()
 	// 观测失效: 受控停 + 旧目标作废 (事件 code=5)
 	CycleOutput gap = stepN(alg, makeObservation(0.3, 0.0, false), 1);
 	CHECK(gap.state == AlgorithmState::kStopping || gap.state == AlgorithmState::kHolding);
-	CHECK(hasEvent(gap, 5));   // 内部失效停事件
+	CHECK(hasEvent(gap, 5)); // 内部失效停事件
 	CHECK_EQ_MSG(gap.output_epoch, 2u, "内部失效停推进代次");
 	// 失效期间输出停到静止
 	CycleOutput held = stepN(alg, makeObservation(0.3, 0.0, false), 3000);
@@ -567,7 +573,7 @@ void testDeactivateBudget()
 		CHECK(!r1.brake_state_reported);
 		CycleOutput out = outputBuffer();
 		CycleInput in = makeCycleInput(makeObservation(0.3, 0.0, true), 0);
-		CHECK(alg.step(in, out) != StepResult::kFault);   // 所有权保留, 对象仍服务
+		CHECK(alg.step(in, out) != StepResult::kFault); // 所有权保留, 对象仍服务
 		DeactivateRequest req2{};
 		req2.allow_brake = true;
 		req2.phase_deadline_ns = 5000000000ULL;
@@ -618,13 +624,13 @@ void testMultiAxisRejectLinear()
 	std::snprintf(c.private_config_path, kMaxNameLen, "%s", yaml2.c_str());
 	const ConfigureResult r = alg.configure(c);
 	CHECK_EQ_MSG(r.code, Status::kOk, "两轴装配 configure");
-	CHECK(!r.capabilities.supports[static_cast<std::size_t>(CommandType::kLinearServo)]);  // 非单轴
+	CHECK(!r.capabilities.supports[static_cast<std::size_t>(CommandType::kLinearServo)]); // 非单轴
 	CHECK_EQ_MSG(r.capabilities.atomic_groups[0].resources.count, 2u, "原子组含两轴");
 	// 混合单位锚定 (rad + metre) + 命名目标 (逐名映射, 不按位置猜)
 	ObservationView obs = makeObservation(0.0, 0.0, true);
 	auto * fields = fixture<ObservationField, 4>();
 	obs.fields = {fields, 4};
-	fields[0] = {0.1, true, true, 1, 7};    // torso_j1 pos (rad)
+	fields[0] = {0.1, true, true, 1, 7}; // torso_j1 pos (rad)
 	fields[1] = {0.0, true, true, 1, 7};
 	fields[2] = {kAnchor, true, true, 1, 7};
 	fields[3] = {0.0, true, true, 1, 7};
@@ -635,11 +641,11 @@ void testMultiAxisRejectLinear()
 	auto * joint_targets = fixture<ResourceName, 2>();
 	cmd.joint_targets = {joint_targets, 2};
 	std::snprintf(joint_targets[0], kMaxResourceName, "%s", "torso_j2");
-	std::snprintf(joint_targets[1], kMaxResourceName, "%s", "torso_j1");   // 故意逆序
+	std::snprintf(joint_targets[1], kMaxResourceName, "%s", "torso_j1"); // 故意逆序
 	auto * values = fixture<double, 2>();
 	cmd.values = {values, 2};
-	values[0] = 0.2;   // torso_j2 (metre)
-	values[1] = -0.1;  // torso_j1 (rad)
+	values[0] = 0.2;  // torso_j2 (metre)
+	values[1] = -0.1; // torso_j1 (rad)
 	cmd.speed_rate = 1.0;
 	cmd.valid_for_ns = 1000000000ULL;
 	CHECK_EQ_MSG(alg.submit(cmd, obs).kind, AdmissionKind::kAccepted, "逆序命名目标受理");
@@ -652,19 +658,18 @@ void testMultiAxisRejectLinear()
 		(void)alg.step(makeCycleInput(obs, 0), o);
 		fin = o;
 	}
-	CHECK(std::fabs(fin.refs[0].value - (-0.1)) < 1e-6);   // refs 按资源表序 (j1 在前)
+	CHECK(std::fabs(fin.refs[0].value - (-0.1)) < 1e-6); // refs 按资源表序 (j1 在前)
 	CHECK(std::fabs(fin.refs[1].value - 0.2) < 1e-6);
 	// 缺名拒
 	{
 		AlgorithmCommand partial = cmd;
 		partial.joint_targets.count = 1;
 		partial.values.count = 1;
-		CHECK_EQ_MSG(alg.submit(partial, obs).reason, AdmissionReason::kInputInvalid,
-			"缺资源名 = kInputInvalid");
+		CHECK_EQ_MSG(alg.submit(partial, obs).reason, AdmissionReason::kInputInvalid, "缺资源名 = kInputInvalid");
 	}
 }
 
-}  // namespace
+} // namespace
 
 int main()
 {

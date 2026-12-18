@@ -1,12 +1,13 @@
-#include "time_codec/stamp_codec.hpp"
 #include "ee_state_broadcaster/ee_state_broadcaster.hpp"
+#include "time_codec/stamp_codec.hpp"
+#include "ulog/ulog.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 
 #include "rclcpp/logging.hpp"
-#include "ulog/ulog.hpp"
 
 namespace unistackbot_controller
 {
@@ -25,20 +26,20 @@ controller_interface::CallbackReturn EeStateBroadcaster::on_init()
 	}
 	// Humble: controller_manager 把自身 robot_description 以参数覆盖注入控制器节点
 	auto_declare<std::string>("robot_description", "");
-	auto_declare<bool>("publish_feedback_health", false);   // D2 (EEB 批): 默认关
+	auto_declare<bool>("publish_feedback_health", false); // D2 (EEB 批): 默认关
 	return controller_interface::CallbackReturn::SUCCESS;
 }
 
 controller_interface::CallbackReturn EeStateBroadcaster::on_configure(const rclcpp_lifecycle::State & /*previous_state*/)
 {
-	unistackbot_common::ulog_init_console();   // 幂等 + 引用计数, 首配生效 (收拢自 6 份逐字拷贝)
+	log_session_.startConsole();
 
 	base_link_ = get_node()->get_parameter("base_link").as_string();
 	tip_link_ = get_node()->get_parameter("tip_link").as_string();
 	const auto prm = get_node()->get_parameter("publish_hz");
 	if (prm.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER)
 	{
-		publish_hz_ = static_cast<double>(prm.as_int());   // yaml 整数容错 (A1)
+		publish_hz_ = static_cast<double>(prm.as_int()); // yaml 整数容错 (A1)
 	}
 	else if (prm.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE)
 	{
@@ -74,18 +75,17 @@ controller_interface::CallbackReturn EeStateBroadcaster::on_configure(const rclc
 		return controller_interface::CallbackReturn::ERROR;
 	}
 	fk_ = std::move(fk);
-	health_enabled_ = get_node()->get_parameter("publish_feedback_health").as_bool();   // D2 (EEB 批)
+	health_enabled_ = get_node()->get_parameter("publish_feedback_health").as_bool(); // D2 (EEB 批)
 
-	pub_ = std::make_shared<realtime_tools::RealtimePublisher<geometry_msgs::msg::PoseStamped>>(get_node()->create_publisher<geometry_msgs::msg::PoseStamped>(
-			"/ee_state", rclcpp::QoS(10)));   // 顶层标准位 (2026-10-12 接口定名, 与 /joint_states
+	pub_ = std::make_shared<realtime_tools::RealtimePublisher<geometry_msgs::msg::PoseStamped>>(
+		get_node()->create_publisher<geometry_msgs::msg::PoseStamped>("/ee_state", rclcpp::QoS(10))); // 顶层标准位 (2026-10-12 接口定名, 与 /joint_states
 	// 对仗; JSB 先例: 框架认定的标准位优先于节点命名空间。多实例 (双臂各一 EEB) 时
 	// 需加 use_local_topics 类参数 —— 单实例期从简。状态流: 默认 reliable 即可 (50Hz 小包)
 	ULOG_INFO("%s: 配置完成 (%s -> %s @%.0fHz)", kPluginName, base_link_.c_str(), tip_link_.c_str(), publish_hz_);
 	return controller_interface::CallbackReturn::SUCCESS;
 }
 
-controller_interface::InterfaceConfiguration EeStateBroadcaster::command_interface_configuration()
-const
+controller_interface::InterfaceConfiguration EeStateBroadcaster::command_interface_configuration() const
 {
 	// 只读控制器: 不认领任何命令接口 (与 JS/CM 自由共存)
 	controller_interface::InterfaceConfiguration conf;
@@ -93,8 +93,7 @@ const
 	return conf;
 }
 
-controller_interface::InterfaceConfiguration EeStateBroadcaster::state_interface_configuration()
-const
+controller_interface::InterfaceConfiguration EeStateBroadcaster::state_interface_configuration() const
 {
 	// 认领 FK 链关节的 position 状态接口 (与 JSB 同款共享语义)
 	controller_interface::InterfaceConfiguration conf;
@@ -120,11 +119,10 @@ const
 controller_interface::CallbackReturn EeStateBroadcaster::on_activate(const rclcpp_lifecycle::State & /*previous_state*/)
 {
 	const std::size_t n = fk_ ? fk_->jointCount() : 0u;
-	const std::size_t expect = health_enabled_ ? n * 4 : n;   // pos + (valid+stamp)
+	const std::size_t expect = health_enabled_ ? n * 4 : n; // pos + (valid+stamp)
 	if (state_interfaces_.size() != expect)
 	{
-		ULOG_ERROR("%s: 接口数不匹配 (state=%zu 期望=%zu, 链=%zu)", kPluginName,
-			state_interfaces_.size(), expect, n);
+		ULOG_ERROR("%s: 接口数不匹配 (state=%zu 期望=%zu, 链=%zu)", kPluginName, state_interfaces_.size(), expect, n);
 		return controller_interface::CallbackReturn::ERROR;
 	}
 	// 按名映射: 接口声明序 != FK 链序 (真雷, 与 CM 同款处理)
@@ -138,7 +136,7 @@ controller_interface::CallbackReturn EeStateBroadcaster::on_activate(const rclcp
 		stamp_idx_.assign(n, static_cast<std::size_t>(-1));
 		low_idx_.assign(n, static_cast<std::size_t>(-1));
 		stamps_.resize(n);
-		last_stamp_.assign(n, 0);   // 源时间缓存 (激活期重置)
+		last_stamp_.assign(n, 0); // 源时间缓存 (激活期重置)
 	}
 	for (std::size_t i = 0; i < state_interfaces_.size(); ++i)
 	{
@@ -151,15 +149,29 @@ controller_interface::CallbackReturn EeStateBroadcaster::on_activate(const rclcp
 		}
 		const std::size_t chain_pos = static_cast<std::size_t>(it - chain_names.begin());
 		const std::string in = state_interfaces_[i].get_interface_name();
-		if (in == "position") { pos_idx_[chain_pos] = i; }
-		else if (health_enabled_ && in == "feedback_valid") { valid_idx_[chain_pos] = i; }
-		else if (health_enabled_ && in == "feedback_stamp_lo") { low_idx_[chain_pos] = i; }
-		else if (health_enabled_ && in == "feedback_stamp_hi") { stamp_idx_[chain_pos] = i; }
+		if (in == "position")
+		{
+			pos_idx_[chain_pos] = i;
+		}
+		else if (health_enabled_ && in == "feedback_valid")
+		{
+			valid_idx_[chain_pos] = i;
+		}
+		else if (health_enabled_ && in == "feedback_stamp_lo")
+		{
+			low_idx_[chain_pos] = i;
+		}
+		else if (health_enabled_ && in == "feedback_stamp_hi")
+		{
+			stamp_idx_[chain_pos] = i;
+		}
 	}
-	for (std::size_t c = 0; c < n; ++c) {
-		if (pos_idx_[c] >= expect || (health_enabled_ &&
-			(valid_idx_[c] >= expect || stamp_idx_[c] >= expect || low_idx_[c] >= expect)))
+	for (std::size_t c = 0; c < n; ++c)
+	{
+		if (pos_idx_[c] >= expect || (health_enabled_ && (valid_idx_[c] >= expect || stamp_idx_[c] >= expect || low_idx_[c] >= expect)))
+		{
 			return controller_interface::CallbackReturn::ERROR;
+		}
 	}
 	last_pub_ = rclcpp::Time(0, 0, get_node()->get_clock()->get_clock_type());
 	ULOG_INFO("%s: 激活 (%zu 关节 FK)", kPluginName, n);
@@ -183,21 +195,32 @@ controller_interface::return_type EeStateBroadcaster::update(const rclcpp::Time 
 	last_pub_ = time;
 
 	bool any_new = !published_;
-	for (std::size_t c = 0; c < positions_.size(); ++c) {
+	for (std::size_t c = 0; c < positions_.size(); ++c)
+	{
 		positions_[c] = state_interfaces_[pos_idx_[c]].get_value();
-		if (!std::isfinite(positions_[c])) return controller_interface::return_type::OK;
-		if (!health_enabled_) continue;
-		const double flag = state_interfaces_[valid_idx_[c]].get_value();
-		if (!std::isfinite(flag) || flag < 0.5 || !unistackbot_common::decodeUint64(
-			state_interfaces_[stamp_idx_[c]].get_value(), state_interfaces_[low_idx_[c]].get_value(), stamps_[c]))
+		if (!std::isfinite(positions_[c]))
+		{
 			return controller_interface::return_type::OK;
+		}
+		if (!health_enabled_)
+		{
+			continue;
+		}
+		const double flag = state_interfaces_[valid_idx_[c]].get_value();
+		if (!std::isfinite(flag) || flag < 0.5 || !unistackbot_common::decodeUint64(state_interfaces_[stamp_idx_[c]].get_value(), state_interfaces_[low_idx_[c]].get_value(), stamps_[c]))
+		{
+			return controller_interface::return_type::OK;
+		}
 		any_new |= stamps_[c] != last_stamp_[c];
 	}
-	if (health_enabled_ && !any_new) return controller_interface::return_type::OK;
+	if (health_enabled_ && !any_new)
+	{
+		return controller_interface::return_type::OK;
+	}
 	unistackbot_algorithm::CartesianPose pose;
 	if (!fk_->fk(positions_, pose, fk_scratch_))
 	{
-		return controller_interface::return_type::OK;   // FK 异常: 跳过本拍 (下拍重试)
+		return controller_interface::return_type::OK; // FK 异常: 跳过本拍 (下拍重试)
 	}
 
 	if (pub_->trylock())
@@ -237,7 +260,7 @@ controller_interface::CallbackReturn EeStateBroadcaster::on_cleanup(const rclcpp
 	return controller_interface::CallbackReturn::SUCCESS;
 }
 
-}  // namespace unistackbot_controller
+} // namespace unistackbot_controller
 
 #include "pluginlib/class_list_macros.hpp"
 PLUGINLIB_EXPORT_CLASS(unistackbot_controller::EeStateBroadcaster, controller_interface::ControllerInterface)

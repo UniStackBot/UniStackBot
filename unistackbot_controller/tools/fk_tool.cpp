@@ -11,6 +11,8 @@
  *   position [x, y, z]
  *   quaternion [w, x, y, z]
  */
+#include "urdf_fk/urdf_fk.hpp"
+
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -18,11 +20,11 @@
 #include "rcl_interfaces/srv/get_parameters.hpp"
 #include "rclcpp/rclcpp.hpp"
 
-#include "urdf_fk/urdf_fk.hpp"
-
 int main(int argc, char ** argv)
 {
-	std::string joints_arg, tip, base;   // 机型拓扑无默认值 (2026-09-22 纪律): 必须显式指定
+	std::string joints_arg;
+	std::string tip;
+	std::string base; // 机型拓扑无默认值 (2026-09-22 纪律): 必须显式指定
 	for (int i = 1; i < argc; ++i)
 	{
 		const std::string a = argv[i];
@@ -41,7 +43,9 @@ int main(int argc, char ** argv)
 	}
 	if (joints_arg.empty() || tip.empty() || base.empty())
 	{
-		std::fprintf(stderr, "用法: fk_tool --joints j1=0.5,... --base <基座link名> --tip <末端link名>\n"
+		std::fprintf(
+			stderr,
+			"用法: fk_tool --joints j1=0.5,... --base <基座link名> --tip <末端link名>\n"
 			"  拓扑无默认值, 必须显式指定 (例 piper: --base base_link --tip link6;"
 			" xarm7: --base link_base --tip link7)\n");
 		return 2;
@@ -64,7 +68,10 @@ int main(int argc, char ** argv)
 			}
 			names.push_back(item.substr(0, eq));
 			values.push_back(std::stod(item.substr(eq + 1)));
-			if (comma == std::string::npos) {break;}
+			if (comma == std::string::npos)
+			{
+				break;
+			}
 			pos = comma + 1;
 		}
 	}

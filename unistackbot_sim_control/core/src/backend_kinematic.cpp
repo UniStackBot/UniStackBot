@@ -42,7 +42,7 @@ void BackendKinematic::step(const std::vector<double> & cmd_position, std::vecto
 			continue;
 		}
 
-		if (!integrate)   // 冻结 (pause): 独立关节保持不动, mimic 已在上方按源推导
+		if (!integrate) // 冻结 (pause): 独立关节保持不动, mimic 已在上方按源推导
 		{
 			continue;
 		}
@@ -54,7 +54,7 @@ void BackendKinematic::step(const std::vector<double> & cmd_position, std::vecto
 		const double step_delta = (std::abs(error) <= max_step) ? error : std::copysign(max_step, error);
 
 		state_position[i] = std::clamp(state_position[i] + step_delta, joint.min, joint.max);
-		state_velocity[i] = (dt > 0.0) ? step_delta / dt : 0.0;   // dt=0 (瞬移/首拍) 防除零
+		state_velocity[i] = (dt > 0.0) ? step_delta / dt : 0.0; // dt=0 (瞬移/首拍) 防除零
 	}
 }
 
@@ -63,4 +63,4 @@ void BackendKinematic::transmit(const std::vector<double> & /*cmd_position*/)
 	// 同步后端: 命令已在 step() 中消化, 无外发动作
 }
 
-}  // namespace unistackbot_sim_control
+} // namespace unistackbot_sim_control
