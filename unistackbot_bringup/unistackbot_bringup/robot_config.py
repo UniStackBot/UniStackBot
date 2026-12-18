@@ -102,7 +102,11 @@ def _compile_threading(runtime, buses, controllers, active, hosts, cli_mode):
     overrides = mapping(table.get('by_controller', {}), 'threading.by_controller')
     if overrides.keys() - set(hosts):
         raise ValueError(f'unknown threading controller {overrides.keys() - set(hosts)}')
-    cm = _thread_spec(table.get('cm', {}), 'threading.cm')
+    raw_cm = dict(mapping(table.get('cm', {}), 'threading.cm'))
+    lock_memory = raw_cm.pop('lock_memory', None)
+    if 'lock_memory' in table.get('cm', {}) and type(lock_memory) is not bool:
+        raise ValueError('threading.cm.lock_memory must be a boolean')
+    cm = _thread_spec(raw_cm, 'threading.cm')
     default = mapping(table.get('worker_default', {}), 'threading.worker_default')
     if cli_mode != 'inline_rt':
         _thread_spec(default, 'threading.worker_default')
@@ -116,6 +120,14 @@ def _compile_threading(runtime, buses, controllers, active, hosts, cli_mode):
                 raise ValueError(f'CM and bus {name} both reserve CPU {cpu}')
             reserved[cpu] = f'bus {name}'
         priorities.append(params.get('thread_priority', 85))
+
+    if 'cm' in table:
+        compiled_cm = deepcopy(cm)
+        if lock_memory is not None:
+            compiled_cm['lock_memory'] = lock_memory
+        if not _cores(cm) and reserved:
+            compiled_cm['excluded_cpus'] = sorted(reserved)
+        controllers['controller_manager']['ros__parameters']['cm_thread'] = compiled_cm
 
     def isolate(spec, owner):
         for cpu in _cores(spec):

@@ -42,7 +42,7 @@ ros2 launch unistackbot_bringup robot.launch.py robot:=r1_pro mode:=split backen
 
 | 配置块 | 作用 |
 |---|---|
-| `cm` | 声明实际的控制器管理器主循环策略、优先级和保留核，仅供冲突检查。部署方负责设置和核实 CM，本表不会修改 Humble 节点的调度参数。 |
+| `cm` | Mock 和 Real 由 `unistackbot_control_node` 在 `cm_rt` 线程应用调度配置。缺省尝试 FIFO 50，权限不足降级到 OTHER。配置了 `cm` 但未绑核时避开真机总线核。MuJoCo 和 Gazebo 仍由各自的仿真宿主托管。 |
 | `worker_default` | 全部独立算法线程的默认配置。缺省使用 OTHER、优先级 0、nice 0、自动避核。 |
 | `flight_recorder` | 后台落盘线程的独立配置。OTHER 默认 nice 10。录制开关、容量和目录仍在 `runtime.flight_recorder`。 |
 | `by_controller.<实例名>` | 按实例覆盖 worker 默认值。显式单核或核池整体替代继承的核选择，其余字段逐项覆盖。 |
@@ -64,10 +64,12 @@ ros2 launch unistackbot_bringup robot.launch.py robot:=r1_pro mode:=split backen
 4. 当前模式同时活跃的实时 worker 不能显式独占同一核。单元素核池也按单核检查。切换控制组合前应复核目标模式，普通线程可共享核池。
 5. 实时 worker 优先级必须低于已声明的实时 CM 和每条真机总线的优先级。总线优先级缺省取 85。
 
+仅 `cm.lock_memory` 可请求锁定进程内存（默认关闭）；权限不足时告警并继续。
+
 ## 运行期核对
 
 线程入口先显式设为 SCHED_OTHER，再应用核选择与请求的策略。自动选择从线程当前允许核集剔除保留核。剔除后没有可用核时会告警并以普通策略继续，原亲和性可能仍包含保留核。不要用单核 taskset 启动含后台线程的进程。实时权限不足时会告警并再次显式降级。降级后应检查异步输出超时和调度长尾，不能据此假设已达到实时目标。
 
-查找启动日志中的 `rt_tune`、TID、策略、优先级和 CPU 列表。算法线程名为 `w_<实例名>`，Linux 仅保留前 15 字节。落盘线程名为 `flight_dump`。可用 `ps -L -p <PID> -o tid,comm,cls,rtprio,ni,psr` 查看线程，用 `taskset -pc <TID>` 核对实际允许核集。
+查找启动日志中的 `rt_tune`、TID、策略、优先级和 CPU 列表。Mock 和 Real 的控制循环线程名为 `cm_rt`。算法线程名为 `w_<实例名>`，Linux 仅保留前 15 字节。落盘线程名为 `flight_dump`。可用 `ps -L -p <PID> -o tid,comm,cls,rtprio,ni,psr` 查看线程，用 `taskset -pc <TID>` 核对实际允许核集。
 
 参见[控制器配置指南](../guides/controller_config_guide.md)与[时间和实时性契约](timing_and_time_contract.md)。

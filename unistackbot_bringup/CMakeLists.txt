@@ -9,6 +9,7 @@ find_package(unistackbot_common REQUIRED)
 find_package(ament_cmake REQUIRED)
 find_package(ament_cmake_python REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(controller_manager REQUIRED)
 find_package(diagnostic_msgs REQUIRED)
 find_package(control_msgs REQUIRED)
 find_package(unistackbot_statemachine REQUIRED)
@@ -25,6 +26,12 @@ ament_python_install_package(${PROJECT_NAME})
 
 # 编排层最小版 (0d, 2026-09-21): 非RT诊断汇聚 → /supervisor/alerts
 install(DIRECTORY include/ DESTINATION include)
+
+add_executable(unistackbot_control_node src/unistackbot_control_node.cpp)
+target_compile_features(unistackbot_control_node PRIVATE cxx_std_17)
+target_link_libraries(unistackbot_control_node unistackbot_common::unistackbot_common)
+ament_target_dependencies(unistackbot_control_node controller_manager rclcpp)
+install(TARGETS unistackbot_control_node DESTINATION lib/${PROJECT_NAME})
 
 add_executable(supervisor_node src/supervisor_node.cpp)
 target_compile_features(supervisor_node PUBLIC cxx_std_17)

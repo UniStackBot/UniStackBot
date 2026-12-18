@@ -62,6 +62,7 @@ left_regex()   # left_regex <ERE>: 复查用, 排除祖先链
 kill_regex "ros2 launc[h]"
 
 # ② 三链 ROS 侧节点
+kill_regex "unistackbot_control_nod[e]"
 kill_regex "ros2_control_nod[e]"          # mock 链 CM / mujoco 定制 CM 宿主 (同名可执行)
 kill_regex "robot_state_publishe[r]"      # 三链 rsp (孤儿抢答 robot_description = 分裂脑)
 kill_regex "controller_manager/spawne[r]" # 控制器 spawner (路径锚定, 排除 gvfsd --spawner)
@@ -91,7 +92,7 @@ kill_regex "ros2cli.daemon.daemoniz[e]"
 sleep 2
 
 # ⑥ 复查 (同款模式 + gz 精确 comm; 祖先链除外; rviz2 不查)
-CHECK="ros2 launc[h]|ros2_control_nod[e]|robot_state_publishe[r]|controller_manager/spawne[r]|rsp_params.yam[l]|sim_control_gz_nod[e]|sim_control_mujoco_nod[e]|lib/unistackbot_dem[o]|ign[-]gazebo|ros_gz_sim/creat[e]|parameter_bridg[e]|ros2 contro[l]|ros2 topic ech[o]|ros2 bag recor[d]|ros2cli.daemon.daemoniz[e]"
+CHECK="ros2 launc[h]|unistackbot_control_nod[e]|ros2_control_nod[e]|robot_state_publishe[r]|controller_manager/spawne[r]|rsp_params.yam[l]|sim_control_gz_nod[e]|sim_control_mujoco_nod[e]|lib/unistackbot_dem[o]|ign[-]gazebo|ros_gz_sim/creat[e]|parameter_bridg[e]|ros2 contro[l]|ros2 topic ech[o]|ros2 bag recor[d]|ros2cli.daemon.daemoniz[e]"
 LEFT=$({ left_regex "$CHECK"; pgrep -x supervisor_node; pgrep -x ruby; pgrep -x gzserver; pgrep -x gzclient; } 2>/dev/null)
 
 if [ -z "$LEFT" ]; then

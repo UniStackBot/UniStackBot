@@ -43,9 +43,14 @@ def setup(context):
             Node(package='ros_gz_sim', executable='create', arguments=['-file', str(model), '-name', selected.robot]),
             Node(package='ros_gz_bridge', executable='parameter_bridge',
                  arguments=['/clock@rosgraph_msgs/msg/Clock[ignition.msgs.Clock'])]
+    elif backend == 'mujoco':
+        nodes.append(Node(package='mujoco_ros2_control', executable='ros2_control_node',
+                          parameters=[common, str(params_file)], output='screen'))
     else:
-        nodes.append(Node(package='mujoco_ros2_control' if backend == 'mujoco' else 'controller_manager',
-                          executable='ros2_control_node', parameters=[common, str(params_file)], output='screen'))
+        nodes.append(Node(package='unistackbot_bringup', executable='unistackbot_control_node',
+                          parameters=[{'use_sim_time': False}, str(params_file)],
+                          remappings=[('/controller_manager/robot_description', '/robot_description')],
+                          output='screen'))
     for group, flags in [(['joint_state_broadcaster'] + selected.active, []), (selected.inactive, ['--inactive'])]:
         if group:
             nodes.append(Node(package='controller_manager', executable='spawner',

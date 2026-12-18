@@ -82,6 +82,19 @@ class RobotConfigTest(unittest.TestCase):
                 self.assertEqual(worker['cpus'], [8, 9])
         self.assertNotIn('threading', cfg.controllers['controller_manager']['ros__parameters'])
 
+    def test_cm_thread_parameters(self):
+        def params(config):
+            return config.controllers['controller_manager']['ros__parameters']
+
+        self.assertNotIn('cm_thread', params(self.threaded({})))
+        self.assertEqual(params(self.threaded(dict(cm=dict(policy='other', cpu=1, nice=5))))['cm_thread'],
+                         dict(policy='other', priority=0, cpu=1, nice=5))
+        self.assertEqual(params(self.threaded(dict(cm=dict(lock_memory=True))))['cm_thread'],
+                         dict(policy='other', priority=0, nice=0, lock_memory=True, excluded_cpus=[2, 3, 4, 5]))
+        self.assertNotIn('excluded_cpus', params(self.threaded(dict(cm={}), backend='mock'))['cm_thread'])
+        with self.assertRaisesRegex(ValueError, 'lock_memory'):
+            self.threaded(dict(cm=dict(lock_memory=1)))
+
     def test_threading_collision_gates(self):
         def worker(**kwargs):
             return dict(by_controller=dict(left_arm_controller=kwargs))

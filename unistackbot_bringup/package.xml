@@ -29,7 +29,7 @@
   <exec_depend>trajectory_msgs</exec_depend>
   <exec_depend>robot_state_publisher</exec_depend>
   <exec_depend>xacro</exec_depend>
-  <exec_depend>controller_manager</exec_depend>
+  <depend>controller_manager</depend>
   <exec_depend>joint_state_broadcaster</exec_depend>
   <exec_depend>unistackbot_builtin_plugins</exec_depend>
   <exec_depend>unistackbot_controller</exec_depend>

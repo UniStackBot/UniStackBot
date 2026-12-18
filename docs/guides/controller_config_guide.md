@@ -186,7 +186,7 @@ mock 支持经过命令和状态延迟的增益回读，不模拟电机阻抗动
 |estop_topic|字符串，/robot/emergency_stop|广播急停订阅名|UnifiedController|
 |health_source_mode|枚举，按后端|mock、real 默认 strict，物理仿真默认 derived_from_host_clock|UnifiedController|
 |execution_mode|枚举，async_worker|另可选 inline_rt，须先验证插件实时性|AlgorithmRuntime|
-|threading|可选字典|CM 保留核、worker 和落盘线程策略、按实例覆盖，见[宿主线程配置参考](../architecture/config_reference.md)|编译器、UnifiedController|
+|threading|可选字典|CM 保留核、worker 和落盘线程策略、按实例覆盖，见[宿主线程配置参考](../architecture/config_reference.md)|编译器、unistackbot_control_node（Mock / Real）、UnifiedController|
 |async_output_timeout_ms|整数，0|异步输出看门狗。0 优先使用输出有效期，缺省取 50 ms 与 10 个算法周期中的较大值。正数指定毫秒数，-1 关闭超时锁存|UnifiedController|
 |inline_rt_budget_us|非负整数，默认半个 dt_s|活跃 inline_rt 总预算不得超过 CM 周期 50%，分域须显式分摊|编译器、UnifiedController|
 |inline_rt_max_consecutive_overruns|正整数，3|连续超时阈值|UnifiedController|
