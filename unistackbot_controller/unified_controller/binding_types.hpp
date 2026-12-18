@@ -26,6 +26,7 @@ inline void setObservationType(unistackbot_algorithm::ObservationBinding & row,
 
 inline int channelIndex(const std::string & channel)
 {
-	return channel == "position" ? 0 : channel == "velocity" ? 1 : channel == "effort" ? 2 : -1;
+	return channel == "position" ? 0 : channel == "velocity" ? 1 : channel == "effort" ? 2 :
+		channel == "stiffness" ? 4 : channel == "damping" ? 5 : -1;
 }
 }

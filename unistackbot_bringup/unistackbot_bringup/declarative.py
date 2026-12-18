@@ -13,6 +13,23 @@ def names(value, field, allowed=None, *, empty=False):
     return value
 
 
+MOTION = ('position', 'velocity', 'effort')
+GAINS = {'stiffness': 'kp', 'damping': 'kd'}
+
+
+def command_channels(spec, resource):
+    result = ['position']
+    for layer in (spec.get('defaults', {}), spec.get('resource_overrides', {}).get(resource, {})):
+        mapping(layer, resource)
+        if 'channel' in layer and 'channels' in layer:
+            raise ValueError(f'{resource}: channel and channels are mutually exclusive')
+        if 'channel' in layer or 'channels' in layer:
+            result = names(layer.get('channels', [layer.get('channel')]), 'channels', MOTION + tuple(GAINS))
+            if not set(result).intersection(MOTION):
+                raise ValueError(f'{resource}: channels require a motion interface')
+    return result
+
+
 def private_yaml(profile, joints):
     params = mapping(profile.get('params', {}), 'params').copy()
     injection = profile.get('limits_injection', 'none')
@@ -26,8 +43,9 @@ def private_yaml(profile, joints):
         step = number(params.pop('default_max_step_delta', 0.002), 'default_max_step_delta', positive=True)
         params['joints'] = {
             name: dict(min_pos=row['min'], max_pos=row['max'], max_vel=row['max_velocity'],
-                       max_effort=row['max_effort'] if row['channel'] == 'effort' else 0.0,
-                       max_step_delta=row.get('max_step_delta', step))
+                       max_effort=row['max_effort'] if 'effort' in row['channels'] else 0.0,
+                       max_step_delta=row.get('max_step_delta', step),
+                       **{k: row[k] for k in ('max_kp', 'max_kd', 'default_kp', 'default_kd') if k in row})
             for name, row in joints.items()}
     else:
         raise ValueError(f'unknown limits_injection {injection}')
@@ -64,7 +82,8 @@ def bindings(joints, sensors, observe, root):
             add(sensor, spec.get('kind', 'raw'), spec.get('unit', 'raw'), interface)
     if not any(obs['interface']):
         del obs['interface']
-    return dict(command_bindings=dict(resource=list(joints), channel=[r['channel'] for r in joints.values()]),
+    pairs = [(name, c) for name, row in joints.items() for c in row['channels']]
+    return dict(command_bindings=dict(resource=[n for n, _ in pairs], channel=[c for _, c in pairs]),
                 estop_policies=[r['estop_policy'] for r in joints.values()], observation_bindings=obs)
 
 
@@ -78,7 +97,7 @@ def topology(spec, limits, root, runtime, mode, algorithm_mode):
         raise ValueError(f'undefined mode {mode}')
     active = names(plan.get('by_algorithm', {}).get(algorithm_mode, plan.get('active')), 'active', hosts)
     inactive = [h for h in hosts if h not in active]
-    defaults = merge(dict(channel='position', observations=['position', 'velocity'],
+    defaults = merge(dict(observations=['position', 'velocity'],
                           estop_policy='hold_position'), spec.get('defaults', {}))
     overrides = mapping(spec.get('resource_overrides', {}), 'resource_overrides')
     if overrides.keys() - limits.keys():
@@ -102,9 +121,10 @@ def topology(spec, limits, root, runtime, mode, algorithm_mode):
         owned[host] = {}
         for n in resources:
             settings = merge(defaults, overrides.get(n, {}))
-            channels = ('position', 'velocity', 'effort')
-            names(settings['observations'], 'observations', channels)
-            if set(settings) - {'channel', 'observations', 'estop_policy'} or settings['channel'] not in channels:
+            settings.pop('channel', None)
+            settings['channels'] = command_channels(spec, n)
+            names(settings['observations'], 'observations', MOTION)
+            if set(settings) - {'channels', 'observations', 'estop_policy'}:
                 raise ValueError(f'{n}: invalid resource settings')
             if settings['estop_policy'] not in ('hold_position', 'zero_velocity', 'zero_effort', 'delegate_to_algorithm'):
                 raise ValueError(f'{n}: invalid estop_policy')

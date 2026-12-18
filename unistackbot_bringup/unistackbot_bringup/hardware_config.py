@@ -2,6 +2,7 @@
 from ipaddress import IPv4Address
 import xml.etree.ElementTree as ET
 
+from .declarative import command_channels, GAINS as GAIN_CHANNELS
 from .config_sources import mapping, merge
 from .model_config import number, set_param
 
@@ -105,7 +106,7 @@ def device_params(data):
 
 def gains(data):
     return {('slot_' if k.startswith('pcl_') else '') + k:
-            nonnegative(v, k) if k.startswith('pcl_') else number(v, k)
+            nonnegative(v, k)
             for k, v in fields(data, GAINS, 'gains').items()}
 
 
@@ -124,11 +125,11 @@ def address_params(address):
 
 
 def validate_limits(data):
-    fields(data, {'min', 'max', 'max_effort', 'max_velocity', 'max_step_delta', 'allow_exceed_urdf'}, 'limits')
+    fields(data, {'min', 'max', 'max_effort', 'max_velocity', 'max_step_delta', 'max_kp', 'max_kd', 'allow_exceed_urdf'}, 'limits')
     for key, value in data.items():
         if key == 'allow_exceed_urdf':
             flag(value, key)
-        elif key == 'max_effort':
+        elif key in ('max_effort', 'max_kp', 'max_kd'):
             nonnegative(value, key)
         else:
             number(value, key, positive=key in ('max_step_delta', 'max_velocity'))
@@ -204,6 +205,14 @@ def compile_hardware(hw):
         validate_limits(limits)
     # Empty entries also make joint_limits check every part against movable geometry.
     hw['limits'] = merge(local, hw.get('limits', {}))
+    for _, axes in buses.values():
+        for joint, params in axes.items():
+            for key in ('kp', 'kd'):
+                cap = 'max_' + key
+                if cap in hw['limits'][joint]:
+                    params[cap] = hw['limits'][joint][cap]
+                    if max(params.get(key, 0), params.get('slot_pcl_' + key, 0)) > params[cap]:
+                        raise ValueError(f'{joint}: default gain exceeds {cap}')
     active = {name: entry for name, entry in buses.items() if entry[1] or 'board_layout_file' in entry[0]}
     if not active:
         raise ValueError('no connected buses or board inventory')
@@ -225,10 +234,13 @@ def generate_systems(root, buses, spec, limits):
             set_param(hardware, k, v)
         for resource, settings in axes.items():
             joint = ET.SubElement(control, 'joint', name=resource)
-            defaults = spec.get('defaults', {})
-            override = spec.get('resource_overrides', {}).get(resource, {})
-            channel = override.get('channel', defaults.get('channel', 'position'))
-            ET.SubElement(joint, 'command_interface', name=string(channel, 'channel', ('position', 'velocity', 'effort')))
+            for channel in command_channels(spec, resource):
+                ET.SubElement(joint, 'command_interface', name=channel)
+                if channel in GAIN_CHANNELS:
+                    cap = 'max_' + GAIN_CHANNELS[channel]
+                    if settings.get('motion', True) and not limits[resource].get(cap, 0) > 0:
+                        raise ValueError(f'{resource}: missing positive {cap}')
+                    set_param(joint, 'dynamic_gains', True)
             for state in ('position', 'velocity', 'effort', 'feedback_valid', 'feedback_stamp_hi', 'feedback_stamp_lo'):
                 ET.SubElement(joint, 'state_interface', name=state)
             for k, v in settings.items():

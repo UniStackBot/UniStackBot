@@ -26,9 +26,10 @@
 |description.sim / real|路径，按后端必填|mock、mujoco、gz 共用 sim，hardware/2 的 real 可回退 sim 几何，旧版需显式提供 RobotSystem|xacro、robot_state_publisher|
 |groups.*|字符串[]，必填|非空，关节存在且不重复，顺序决定命令排列|UnifiedController|
 |defaults.channel|字符串，position|position、velocity、effort|command_bindings|
+|defaults.channels|字符串列表，可选|至少一个运动通道，可追加 stiffness、damping。同层与 channel 互斥，禁止重复|command_bindings|
 |defaults.observations|字符串[]，位置和速度|position、velocity、effort 按此固定顺序按类展开，单位取自关节类型|observation_bindings|
 |defaults.estop_policy|字符串，hold_position|另可选 zero_velocity、zero_effort、delegate_to_algorithm，需与部件及插件匹配|estop_policies|
-|resource_overrides.*|字典，空|使用与 defaults 相同的三个字段，只覆盖指定资源|UnifiedController|
+|resource_overrides.*|字典，空|使用与 defaults 相同的字段，只覆盖指定资源|UnifiedController|
 |sensors.*.interfaces|字符串[]，引用时必填|对应 ros2_control sensor 下的 state_interface 名|observation_bindings.interface|
 |sensors.*.optional|布尔，false|缺接口时默认拒启，true 跳过缺少的项|编译器|
 |sensors.*.kind / unit|字符串，raw / raw|position、velocity、effort、discrete、raw / rad、metre、rad_per_s、metre_per_s、nm、newton、count、raw|UnifiedController 观测绑定|
@@ -96,7 +97,7 @@ limits:
 |device_profiles.*.ratio / disabled_policy|非负有限数 / hold_position 或 stop|传动比与逐轴禁动保持策略|
 |device_profiles.*.slot_kind|arm_head、wheel_drive、steer、lift|UDP 板卡槽位类型|
 |device_profiles.*.gains|可选字典，kp、kd、pcl_kp、pcl_kd|前两项交 RobotSystem，后两项映射 slot_pcl_kp、slot_pcl_kd|
-|gain_sets.*|上述四个增益名到数值列表，PCL 值非负|非空列长度必须等于引用部件的 joint_order 长度|
+|gain_sets.*|上述四个增益名到数值列表，所有增益均须有限且非负|非空列长度必须等于引用部件的 joint_order 长度|
 |parts.*.bus / profile|非空部件必填总线名 / 可选模板名|必须引用已存在的定义|
 |parts.*.enabled|布尔，默认 true|false 时保留物理节点并强制 motion=false，显式 true 冲突拒启|
 |parts.*.joint_order / gain_set|可选名称列表 / 增益表名|引用增益表必须提供顺序，恰好列出 joints 的全部键且无重复。省略顺序时按 YAML 声明排列|
@@ -119,6 +120,7 @@ limits:
 |limits.*.min / max|数值，URDF lower / upper|非连续关节缺值必须补齐，min < max，默认只收紧|内置插件|
 |limits.*.max_velocity|正数，URDF velocity|缺失、无效且未补齐则拒启，有效硬限速不得放宽|内置插件|
 |limits.*.max_effort|非负数，URDF effort 或 0|effort 通道使用，其他通道注入 0|外部适配器|
+|limits.*.max_kp / max_kd|非负数，缺省无动态授权|对应 stiffness / damping 接口要求显式正上限，默认增益不得超过上限|编译器、硬件、外部适配器|
 |limits.*.max_step_delta|正数，继承算法预设|按关节覆盖单拍步长|外部适配器|
 |allow_exceed_urdf / limits.*.allow_exceed_urdf|布尔，false，逐轴优先|显式 true 允许超出硬范围，仍须有限且上下界有序。部署前须复核机械约束|编译器|
 |xacro_args.*|标量字典，空|实机模型声明的 xacro 参数，控制后端选择由启动器保留|xacro|
@@ -127,7 +129,34 @@ limits:
 
 real 按 `real_description`、`description.real`、`description.sim` 顺序选择几何入口。编译器展开一次，移除旧控制块和 Gazebo 控制插件，按总线生成 RobotSystem。命令通道来自 defaults 和 resource_overrides，每轴同时提供 position、velocity、effort、feedback_valid 与 feedback_stamp_hi、feedback_stamp_lo。通过 `allow_legacy_motion_params=true` 使用编译后的逐轴 motion。禁动轴仍保留在物理拓扑，但 RobotSystem 不导出命令接口，部署时需同步调整活动控制器资源。自动生成仅覆盖关节；自定义传感器块应沿用旧版显式描述。
 
-运行 `ros2 run unistackbot_bringup dump_robot_config.py --robot xarm7_dual --backend real` 审阅 buses、loaded_files、limits 和控制器绑定。该命令不打开设备。独立 C++ 加载器只读取 hardware/2，输出按序的 RawBusSpec，未提供 URDF 时只传递显式 max_velocity。独立程序负责命令权限和限位执行。
+运行 `ros2 run unistackbot_bringup dump_robot_config.py --robot xarm7_dual --backend real` 审阅 buses、loaded_files、limits 和控制器绑定。该命令不打开设备。独立 C++ 加载器只读取 hardware/2，输出按序的 RawBusSpec，未提供 URDF 时传递显式 max_velocity、max_kp 和 max_kd。独立程序负责命令权限和限位执行。
+
+### 按关节启用动态刚度和阻尼
+
+在 robot/2 的 defaults 或 resource_overrides 中选择接口。逐轴 channel 或 channels 整体替换继承的选择。每轴至少保留一个 position、velocity 或 effort。控制器按列表顺序认领接口，急停策略仍按关节声明一次。
+
+```yaml
+resource_overrides:
+  joint1:
+    channels: [position, velocity, effort, stiffness, damping]
+    estop_policy: hold_position
+```
+
+在对应 hardware/2 的 parts 下给同一关节设置默认增益与硬上限。下例仅展示字段位置，数值用于离线测试，实机需按电机、传动比与负载标定。
+
+```yaml
+parts:
+  arm:
+    bus: arm_can
+    joints:
+      joint1:
+        gains: {kp: 20, kd: 2}
+        limits: {max_kp: 40, max_kd: 4}
+```
+
+顶层 limits.joint1 可覆盖逐轴上限。启用的每个增益通道均须有有限正上限。kp、kd 未显式填写时可分别沿用 UDP 槽的 pcl_kp、pcl_kd。承重轴应预置经过验证的正保持增益，单有上限无法提供重力支撑。external_adapter_v1 将上限与相应 default_kp、default_kd 写入插件私有配置。外部适配器拒绝负值、NaN 和无穷大，正值超限时钳位，增益直接生效，不使用位置步长。插件省略增益时宿主保留上次参考。
+
+mock 支持经过命令和状态延迟的增益回读，不模拟电机阻抗动力学。real 根据声明生成接口与 dynamic_gains 参数。独立 C++ 客户端须自行授权动态增益并设置上限。UDP 只有 PCL 模式编码增益，kp 与 kd 的量化单位分别为 0.5 和 0.05。达妙 MIT 的正刚度运行帧要求量化后的阻尼非零。mujoco、gz 的上游插件未提供这两个命令接口，配置编译器会拒绝启动。需要软件 PD 时可用 effort 通道实现。
 
 ### unistackbot.hardware/1 兼容
 

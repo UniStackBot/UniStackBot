@@ -184,8 +184,13 @@ struct Fixture {
 			require(it != rows.end(), "qualification requires position observation per resource");
 			position_rows.push_back(it - rows.begin());
 			double lo = -1, hi = 1;
+			double probes[2] = {1., 1.};
 			if (data.IsMap() && data["joints"].IsMap() && data["joints"][unique[j]]) {
 				const auto limits = data["joints"][unique[j]];
+				for (int g = 0; g < 2; ++g) {
+					const auto cap = limits[g ? "max_kd" : "max_kp"];
+					if (cap) probes[g] = std::min(1., .5 * cap.as<double>());
+				}
 				lo = limits["min"].as<double>(limits["min_pos"].as<double>(lo));
 				hi = limits["max"].as<double>(limits["max_pos"].as<double>(hi));
 			}
@@ -196,8 +201,8 @@ struct Fixture {
 			require(q != 0, "cannot create nonzero anchor");
 			anchor.push_back(q);
 			targets.push_back(q + delta);
-			for (std::uint8_t c = 0; c < 3; ++c)
-				if (masks[j] & (1 << c)) direct.push_back({j, c, 0, c ? delta : targets[j], false});
+			for (std::uint8_t c = 0; c < kMaxCommandChannelCount; ++c)
+				if (masks[j] & (1 << c)) direct.push_back({j, c, 0, c >= 4 ? probes[c-4] : c ? delta : targets[j], false});
 		}
 		refs.resize(direct.size());
 	}
@@ -278,12 +283,13 @@ class Probe {
 		for (std::size_t i = 0; i < out.refs.count; ++i) {
 			const auto & ref = out.refs[i];
 			const auto j = ref.resource_index;
-			require(std::isfinite(ref.value) && j < f.masks.size() && ref.channel < 3 &&
+			require(std::isfinite(ref.value) && j < f.masks.size() && isSupportedJointChannel(ref.channel) &&
+				(ref.channel < 4 || ref.value >= 0) &&
 				(f.masks[j] & (1 << ref.channel)), "invalid reference value or route");
 			if (!ref.channel) {
 				last[j] = ref.value;
 				f.fields[f.position_rows[j]].value = ref.value;
-			} else if (out.state == AlgorithmState::kHolding)
+			} else if (ref.channel < 3 && out.state == AlgorithmState::kHolding)
 				require(std::abs(ref.value) < 1e-8, "nonzero velocity/effort while holding");
 		}
 	}
@@ -297,7 +303,7 @@ class Probe {
 			for (std::size_t j = 0; j < q.size(); ++j)
 				require(std::abs(q[j] - last[j]) < 1e-7, "anchor drift or stale trajectory replay");
 			for (std::size_t j = 0; j < out.refs.count; ++j)
-				require(!out.refs[j].channel || std::abs(out.refs[j].value) < 1e-8, "nonzero idle command");
+				require(!out.refs[j].channel || out.refs[j].channel >= 4 || std::abs(out.refs[j].value) < 1e-8, "nonzero idle command");
 		}
 	}
 
@@ -307,7 +313,7 @@ class Probe {
 		for (std::size_t j = 0; j < f.targets.size(); ++j)
 			f.targets[j] = 2 * f.anchor[j] - f.targets[j];
 		for (auto & ref : f.direct)
-			ref.value = ref.channel ? -ref.value : f.targets[ref.resource_index];
+			ref.value = ref.channel >= 4 ? .8 * ref.value : ref.channel ? -ref.value : f.targets[ref.resource_index];
 	}
 
 	void move()
@@ -321,7 +327,7 @@ class Probe {
 			tick();
 			moved |= before != last;
 			for (std::size_t j = 0; j < out.refs.count; ++j)
-				moved |= out.refs[j].channel && out.refs[j].value != 0;
+				moved |= out.refs[j].channel && out.refs[j].channel < 3 && out.refs[j].value != 0;
 		}
 		require(moved, "no motion on legal target");
 	}

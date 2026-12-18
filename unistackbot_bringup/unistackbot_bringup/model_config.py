@@ -87,7 +87,7 @@ def joint_limits(root, hardware):
         if name in result or kind not in ('revolute', 'continuous', 'prismatic'):
             raise ValueError(f'{name}: duplicate or unsupported joint {kind}')
         soft = mapping(overrides.get(name, {}), name)
-        if set(soft) - {'min', 'max', 'max_velocity', 'max_effort', 'max_step_delta', 'allow_exceed_urdf'}:
+        if set(soft) - {'min', 'max', 'max_velocity', 'max_effort', 'max_step_delta', 'max_kp', 'max_kd', 'allow_exceed_urdf'}:
             raise ValueError(f'{name}: unknown limit')
         allow = soft.get('allow_exceed_urdf', hardware.get('allow_exceed_urdf', False))
         if type(allow) is not bool:
@@ -115,6 +115,11 @@ def joint_limits(root, hardware):
             raise ValueError(f'{name}: invalid position limits')
         if 'max_step_delta' in soft:
             row['max_step_delta'] = number(soft['max_step_delta'], 'max_step_delta', positive=True)
+        for cap in ('max_kp', 'max_kd'):
+            if cap in soft:
+                row[cap] = number(soft[cap], cap)
+                if row[cap] < 0:
+                    raise ValueError(f'{name}: negative {cap}')
         result[name] = row
     if set(overrides) - result.keys():
         raise ValueError(f'unknown hardware limits: {set(overrides) - result.keys()}')

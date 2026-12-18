@@ -9,6 +9,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <cmath>
 
 #include "hardware_interface/handle.hpp"
 #include "hardware_interface/hardware_info.hpp"
@@ -97,7 +98,13 @@ private:
 	std::vector<double> feedback_valid_, observed_position_, observed_velocity_, observed_effort_;
 	std::vector<bool> fresh_;
 	std::vector<unistackbot_common::SplitUint64> feedback_stamp_;
-	struct Sample { double position{}, velocity{}, effort{}; std::uint64_t stamp{}; };
+	struct Gain {
+		double safe{}, limit{-1}, command{}, applied{}, observed{};
+		bool accepts(double v) const { return v >= 0 && (limit < 0 || v <= limit) && std::isfinite(v); }
+		void reset() { command = applied = observed = safe; }
+	};
+	std::vector<Gain> stiffness_, damping_;
+	struct Sample { double position{}, velocity{}, effort{}; std::uint64_t stamp{}; double kp{}, kd{}; };
 	struct Delay {
 		std::vector<std::vector<Sample>> slots;
 		std::size_t cursor = 0;

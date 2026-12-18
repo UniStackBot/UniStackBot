@@ -13,11 +13,14 @@ std::atomic<bool> stall_step{false}, in_step{false}, stall_resume{false}, in_res
 std::atomic<unsigned> streamed{0};
 class Probe final : public ControlAlgorithm
 {
+	bool gains_ = false;
+	double targets_[6]{};
 	bool automatic_ = false, short_ttl_ = false;
 	bool no_budget_ = false, mixed_ = false, stopping_ = false, watchdog_ = false;
 public:
 	ConfigureResult configure(const AlgorithmConfig & config) override {
 		ConfigureResult result{};
+		gains_ = std::strncmp(config.private_config_path, "gains", 5)==0;
 		mixed_ = config.command_resources.count == 4;
 		no_budget_ = std::strcmp(config.private_config_path, "disabled") == 0;
 		automatic_ = std::strcmp(config.private_config_path, "auto_ttl") == 0;
@@ -28,6 +31,10 @@ public:
 		const auto masks = config.command_channel_masks;
 		if (config.abi_version != kAlgorithmAbiVersion || !masks.data || masks.count != config.command_resources.count)
 			result.code = Status::kInvalid;
+		else if (gains_) {
+			if (!mixed_ || masks[0]!=55 || masks[1]!=50 || masks[2]!=52 || masks[3]!=1)
+				result.code = Status::kInvalid;
+		}
 		else if (mixed_) {
 			if (masks[0] != 1 || masks[1] != 2 || masks[2] != 4 || masks[3] != 1)
 				result.code = Status::kInvalid;
@@ -57,6 +64,12 @@ public:
 			in_resume.store(false);
 		}
 		if (cmd.type == CommandType::kJointServo) ++streamed;
+		if (gains_ && cmd.type == CommandType::kDirectReference && cmd.direct_refs.count == 5) {
+			for (std::size_t i=0; i<5; ++i) {
+				const auto & r = cmd.direct_refs[i];
+				targets_[r.channel] = r.value;
+			}
+		}
 		stopping_ = cmd.type == CommandType::kStop;
 		return {AdmissionKind::kAccepted, AdmissionReason::kNone, 0, false};
 	}
@@ -84,6 +97,17 @@ public:
 		if (watchdog_ && in.observation.fields[0].value == .5) {
 			const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(3);
 			while (std::chrono::steady_clock::now() < until) {}
+		}
+		if (gains_) {
+			out.refs.count=0;
+			for (std::uint8_t c : {0,1,2,4,5})
+				out.refs[out.refs.count++] = {0,c,0,targets_[c],false};
+			for (std::size_t j=1; j<=2; ++j) {
+				out.refs[out.refs.count++] = {j,4,0,1.,false};
+				out.refs[out.refs.count++] = {j,5,0,.1,false};
+			}
+			if (in.observation.fields[0].value == .75) out.refs[3].value = -1;
+			return StepResult::kNewReference;
 		}
 		if (mixed_) {
 			out.refs[0] = {0,0,0,7,false};

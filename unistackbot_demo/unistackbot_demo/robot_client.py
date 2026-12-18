@@ -207,12 +207,19 @@ class RobotClient:
         cmd = self._positions(targets, speed_rate, ttl_s)
         return self.call(self.submitter, SubmitCommand.Request(command=cmd))
 
-    def send_refs(self, *, pos=None, vel=None, eff=None, feedforward=False, ttl_s=None):
+    def send_refs(self, *, pos=None, vel=None, eff=None, stiffness=None, damping=None,
+                  feedforward=False, ttl_s=None):
         refs = [InterfaceReference(resource=n, channel=c, value=x, feedforward=feedforward)
-                for c, group in enumerate((pos, vel, eff)) for n, x in _values(group or {})]
+                for c, group in ((0, pos), (1, vel), (2, eff), (4, stiffness), (5, damping)) for n, x in _values(group or {})]
         if not refs:
             raise ValueError('empty reference')
         self.direct(refs, ttl_s=ttl_s)
+
+    def send_stiffness(self, values, **kwargs):
+        self.send_refs(stiffness=values, **kwargs)
+
+    def send_damping(self, values, **kwargs):
+        self.send_refs(damping=values, **kwargs)
 
     def send_velocities(self, values, **kwargs):
         self.send_refs(vel=values, **kwargs)
@@ -223,6 +230,9 @@ class RobotClient:
     def direct(self, refs, *, ttl_s=None):
         cmd = self.message(12, ttl_s=ttl_s)
         cmd.direct_refs = list(refs)
+        for ref in cmd.direct_refs:
+            if ref.channel in (4, 5) and (not math.isfinite(ref.value) or ref.value < 0):
+                raise ValueError('stiffness and damping must be finite and nonnegative')
         self.publisher.publish(cmd)
 
     def stream(self, names, values):

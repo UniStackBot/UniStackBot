@@ -194,7 +194,7 @@ controller_interface::CallbackReturn UnifiedController::on_init()
 		const auto & name = resources[i];
 		auto it = std::find(joints_.begin(), joints_.end(), name);
 		std::size_t j = it - joints_.begin();
-		if (it == joints_.end()) { joints_.push_back(name); routes_.push_back({-1,-1,-1}); }
+		if (it == joints_.end()) { joints_.push_back(name); routes_.emplace_back().fill(-1); }
 		int c = channelIndex(channels[i]);
 		if (c < 0 || routes_[j][c] >= 0 || name.empty() || name.size() >= unistackbot_algorithm::kMaxResourceName)
 			return controller_interface::CallbackReturn::ERROR;
@@ -213,6 +213,8 @@ controller_interface::CallbackReturn UnifiedController::on_init()
 	const std::array<std::string, 4> names{"hold_position", "zero_velocity", "zero_effort", "delegate_to_algorithm"};
 	for (std::size_t j = 0; j < routes_.size(); ++j) {
 		std::size_t index = 0;
+		if (routes_[j][0] < 0 && routes_[j][1] < 0 && routes_[j][2] < 0)
+			return controller_interface::CallbackReturn::ERROR;
 		if (estop_policies_.empty()) {
 			while (index < 3 && routes_[j][index] < 0) ++index;
 		} else {
@@ -374,7 +376,7 @@ controller_interface::CallbackReturn UnifiedController::configureRuntime()
 	cfg.command_resources = {names.get(), joints_.size()};
 	std::vector<std::uint8_t> masks(joints_.size());
 	for (std::size_t i = 0; i < routes_.size(); ++i)
-		for (unsigned c = 0; c < 3; ++c)
+		for (unsigned c = 0; c < routes_[i].size(); ++c)
 			if (routes_[i][c] >= 0) masks[i] |= 1u << c;
 	cfg.command_channel_masks = {masks.data(), masks.size()};
 	cfg.end_effectors = {frames.data(), frames.size()};
@@ -715,7 +717,8 @@ bool UnifiedController::buildAlgorithmCommand(const Command & msg, AlgorithmComm
 		const auto & ref = msg.direct_refs[i];
 		const auto it = std::find(joints_.begin(), joints_.end(), ref.resource);
 		const auto j = static_cast<size_t>(it - joints_.begin());
-		if (it == joints_.end() || ref.channel >= 3 || ref.element || routes_[j][ref.channel] < 0)
+		if (it == joints_.end() || !unistackbot_algorithm::isSupportedJointChannel(ref.channel) ||
+			(ref.channel >= 4 && (!std::isfinite(ref.value) || ref.value < 0)) || ref.element || routes_[j][ref.channel] < 0)
 			return false;
 		io_storage_.direct_refs[i] = {j, ref.channel, ref.element, ref.value, ref.feedforward};
 	}
@@ -898,6 +901,7 @@ controller_interface::CallbackReturn UnifiedController::on_activate(const rclcpp
 			(obs_row_valid_idx_[i] < 0 || obs_row_stamp_idx_[i] < 0 || obs_row_low_idx_[i] < 0))) return controller_interface::CallbackReturn::ERROR;
 	}
 	loan_indices_.clear();
+	safe_hold_refs_.assign(last_refs_.size(), 0.0);
 	for (std::size_t i = 0; i < cmd_iface_names_.size(); ++i) {
 		const auto & name = cmd_iface_names_[i];
 		auto it = std::find_if(command_interfaces_.begin(), command_interfaces_.end(),
@@ -905,6 +909,11 @@ controller_interface::CallbackReturn UnifiedController::on_activate(const rclcpp
 		if (it == command_interfaces_.end()) return controller_interface::CallbackReturn::ERROR;
 		loan_indices_.push_back(it - command_interfaces_.begin());
 		last_refs_[i] = 0;
+		if (it->get_interface_name() == "stiffness" || it->get_interface_name() == "damping") {
+			const double gain = it->get_value();
+			if (!std::isfinite(gain) || gain < 0) return controller_interface::CallbackReturn::ERROR;
+			last_refs_[i] = safe_hold_refs_[i] = gain;
+		}
 		if (it->get_interface_name() == "position") {
 			auto pos = std::find(state_ref_names_.begin(), state_ref_names_.end(), name);
 			if (pos == state_ref_names_.end()) return controller_interface::CallbackReturn::ERROR;
@@ -990,6 +999,14 @@ controller_interface::CallbackReturn UnifiedController::on_deactivate(
 			return controller_interface::CallbackReturn::ERROR;
 		}
 	}
+	// Do not let a successor sample a transient low gain as its safe preset.
+	if (anchored_) {
+		for (const auto & route : routes_)
+			for (int c : {4, 5}) {
+				const int i = route[c];
+				if (i >= 0) command_interfaces_[loan_indices_[i]].set_value(safe_hold_refs_[i]);
+			}
+	}
 	anchored_ = false;
 	if (flight_) {
 		flight_->stop();
@@ -1001,7 +1018,7 @@ controller_interface::CallbackReturn UnifiedController::on_deactivate(
 
 void UnifiedController::captureStop(std::uint64_t generation)
 {
-	// All static policies preserve position where present and zero dynamic channels.
+	// Hold measured position and zero velocity/effort. Restore gains by policy.
 	std::fill(estop_hold_refs_.begin(), estop_hold_refs_.end(), 0.);
 	for (std::size_t j = 0; j < routes_.size(); ++j) {
 		// A late delegate gets a static fallback until it supplies a braking frame.
@@ -1019,6 +1036,12 @@ void UnifiedController::captureStop(std::uint64_t generation)
 					state_refs_[low_indices_[j]].get().get_value(), stamp);
 			}
 			estop_hold_refs_[slot] = valid && std::isfinite(pos) ? pos : last_refs_[slot];
+		}
+		for (int c : {4, 5}) {
+			const int index = routes_[j][c];
+			if (index < 0 || policies_[j] == EstopPolicy::ZeroEffort ||
+				(c == 4 && policies_[j] == EstopPolicy::ZeroVelocity)) continue;
+			estop_hold_refs_[index] = safe_hold_refs_[index] > 0 ? safe_hold_refs_[index] : last_refs_[index];
 		}
 		for (int index : routes_[j])
 			if (index >= 0) last_refs_[index] = estop_hold_refs_[index];
@@ -1134,7 +1157,8 @@ controller_interface::return_type UnifiedController::update(const rclcpp::Time &
 		bool valid = true;
 		for (std::size_t i = 0; i < out.refs.count; ++i) {
 			const auto & ref = out.refs[i];
-			if (ref.resource_index >= routes_.size() || ref.channel >= 3 || ref.element ||
+			if (ref.resource_index >= routes_.size() || !unistackbot_algorithm::isSupportedJointChannel(ref.channel) ||
+				(ref.channel >= 4 && ref.value < 0) || ref.element ||
 				routes_[ref.resource_index][ref.channel] < 0 || !std::isfinite(ref.value)) {
 				valid = false;
 				break;
@@ -1142,13 +1166,25 @@ controller_interface::return_type UnifiedController::update(const rclcpp::Time &
 		}
 		if (!valid) {
 			runtime_->latchProtection();
-			if (!generation) {
+			// A gain fault must not leave an earlier low-stiffness target active.
+			const bool dynamic = std::any_of(routes_.begin(), routes_.end(),
+				[](const auto & r) { return r[4] >= 0 || r[5] >= 0; });
+			if (dynamic) {
+				captureStop(kOutputStaleStop);
+				for (std::size_t i = 0; i < last_refs_.size(); ++i)
+					command_interfaces_[loan_indices_[i]].set_value(last_refs_[i]);
+			}
+			if (dynamic || !generation) {
 				if (flight_) recordFlight(start, emergency);
 				return controller_interface::return_type::ERROR;
 			}
 		} else if (!runtime_->protectionLatched() || out.output_class != unistackbot_algorithm::OutputClass::kNormal) {
 			for (std::size_t i = 0; i < out.refs.count; ++i) {
 				const auto & ref = out.refs[i];
+				// Legacy delegates can take over braking after the first overrun hold.
+				// Dynamic axes stay on the captured hardware gains for the entire watchdog stop.
+				const auto & route = routes_[ref.resource_index];
+				if (generation == kOverrunStop && (route[4] >= 0 || route[5] >= 0)) continue;
 				if (!generation || policies_[ref.resource_index] == EstopPolicy::Delegate) {
 					last_refs_[routes_[ref.resource_index][ref.channel]] = ref.value;
 					adopted = true;

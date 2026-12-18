@@ -144,6 +144,13 @@ void checkPolicyAndRate(double hz, Names policies, bool valid,
 		rclcpp::Parameter("observation_bindings.kind", Names{"position","position"}),
 		rclcpp::Parameter("observation_bindings.unit", Names{"rad","rad"}),
 		rclcpp::Parameter("estop_policies", policies), rclcpp::Parameter("state_publish_rate_hz", hz)});
+	const bool gains = profile.find("gains") == 0;
+	if (gains) {
+		options.append_parameter_override("command_bindings.resource",
+			Names{"arm","wheel","wrist","hand","arm","arm","arm","arm","wheel","wheel","wrist","wrist"});
+		options.append_parameter_override("command_bindings.channel", Names{"position","velocity","effort","position",
+			"velocity","effort","stiffness","damping","stiffness","damping","stiffness","damping"});
+	}
 	if (profile == "short_ttl") options.append_parameter_override("async_output_timeout_ms", 4);
 	if (profile == "no_timeout") options.append_parameter_override("async_output_timeout_ms", -1);
 	if (profile == "stall") options.append_parameter_override("async_output_timeout_ms", 60);
@@ -164,6 +171,13 @@ void checkPolicyAndRate(double hz, Names policies, bool valid,
 		c2("wrist","effort",&refs[2]), c3("hand","position",&refs[3]);
 	std::vector<LoanedCommandInterface> cmd;
 	for (auto * item : {&c0,&c1,&c2,&c3}) cmd.emplace_back(*item);
+	double v=0, tau=0, kp=20, kd=2, wheel_kp=21, wheel_kd=3, wrist_kp=22, wrist_kd=4;
+	CommandInterface v0("arm","velocity",&v), t0("arm","effort",&tau),
+		p0("arm","stiffness",&kp), d0("arm","damping",&kd),
+		p1("wheel","stiffness",&wheel_kp), d1("wheel","damping",&wheel_kd),
+		p2("wrist","stiffness",&wrist_kp), d2("wrist","damping",&wrist_kd);
+	if (gains)
+		for (auto * item : {&v0,&t0,&p0,&d0,&p1,&d1,&p2,&d2}) cmd.emplace_back(*item);
 	std::vector<LoanedStateInterface> input;
 	input.emplace_back(a);
 	input.emplace_back(h);
@@ -187,6 +201,48 @@ void checkPolicyAndRate(double hz, Names policies, bool valid,
 	auto update = [&] {
 		assert(host.update(rclcpp::Time(0),rclcpp::Duration::from_seconds(.002)) == return_type::OK);
 	};
+	if (gains) {
+		using unistackbot_interface::msg::Command;
+		auto pub = node->create_publisher<Command>("/policy_probe/command", 1);
+		Command msg;
+		msg.cmd_type = 12;
+		for (int c : {0,1,2,4,5}) {
+			auto & ref = msg.direct_refs.emplace_back();
+			ref.resource="arm";
+			ref.channel=c;
+			ref.value=c+1;
+		}
+		msg.direct_refs.back().value=.25;
+		const auto deadline = std::chrono::steady_clock::now()+2s;
+		do {
+			assert(std::chrono::steady_clock::now()<deadline);
+			pub->publish(msg);
+			executor.spin_some();
+			update();
+		} while (kp!=5);
+		assert(refs[0]==1 && v==2 && tau==3 && kd==.25 && wheel_kp==1 && wrist_kd==.1);
+		if (profile=="gains_bad") {
+			arm=.75;
+			assert(host.update(rclcpp::Time(0),rclcpp::Duration::from_seconds(.002))==return_type::ERROR);
+			assert(kp==20 && kd==2 && !v && !tau);
+			auto rejected = std::make_shared<SubmitCommand::Request>();
+			rejected->command.identity.request_id[0]=1;
+			rejected->command.identity.session_id[0]=1;
+			rejected->command.identity.source_sequence=1;
+			assert(call(submit,rejected)->reason_code==13);
+		} else {
+			auto req = std::make_shared<EmergencyStop::Request>();
+			req->enable=true;
+			assert(call(stop,req)->success);
+			update();
+			assert(refs[0]==arm && !v && !tau && kp==20 && kd==2);
+			assert(!wheel_kp && wheel_kd==3 && !wrist_kp && !wrist_kd);
+		}
+		assert(host.on_deactivate(state)==CallbackReturn::SUCCESS);
+		assert(kp==20 && kd==2 && wheel_kp==21 && wrist_kd==4);
+		host.release_interfaces();
+		return;
+	}
 	if (profile == "disabled") {
 		update();
 		assert(refs[0] == 7);
@@ -419,6 +475,9 @@ int main(int argc, char ** argv)
 	checkLegacyClaims({P("worker.cpus", CPUs{1, 1})});
 	checkLegacyClaims({P("worker.cpus", CPUs{1, 2}), P("worker.excluded_cpus", CPUs{2})});
 	const Names mixed{"hold_position","zero_velocity","zero_effort","delegate_to_algorithm"};
+	checkPolicyAndRate(200, mixed, true, "gains");
+	checkPolicyAndRate(200, mixed, true, "gains_bad");
+	std::puts("PASS 5-channel stream, invalid output latch, gain stop policies and handover");
 	checkPolicyAndRate(200, mixed, false, "excess");
 	checkPolicyAndRate(200, {"hold_position","zero_velocity","zero_effort","hold_position"}, true, "stall");
 	for (const auto * profile : {"auto_ttl", "short_ttl", "no_timeout"})

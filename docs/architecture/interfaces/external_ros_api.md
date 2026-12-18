@@ -119,7 +119,7 @@ Trigger 请求为空，响应含 success、message。mock 自带上述仿真服�
 | 消息 | 字段 | 类型 | 语义 |
 |---|---|---|---|
 | InterfaceReference | resource | string | 命令资源名，宿主解析为资源索引。 |
-| 同上 | channel | uint8 | 0 位置、1 速度、2 力矩/力、3 离散组。当前宿主只认领 0–2。 |
+| 同上 | channel | uint8 | 0 位置、1 速度、2 力矩/力、3 离散组（保留）、4 刚度 kp、5 阻尼 kd。 |
 | 同上 | element | uint16 | 组内序号；当前标量接口必须为 0。 |
 | 同上 | value | float64 | 有限参考值。转动轴分别用 rad、rad/s、N·m，移动轴用 m、m/s、N，具体看绑定。 |
 | 同上 | feedforward | bool | 前馈标志随参考传递；当前宿主向认领接口写入 value。 |
@@ -214,7 +214,7 @@ ros2 topic echo /supervisor/alerts --once
 | 字段 | 整数与含义 |
 |---|---|
 | Command.cmd_type | 0 kJointServo，1 kCartesianServo，2 kLinearServo，3 kBodyTwist，4 kEndEffector，5 kSetMode，6 kStop，7 kResume，8 kJointPlan，9 kCartesianPlan，10 kCartesianPlanOffset，11 kCancelPlan，12 kDirectReference |
-| InterfaceReference.channel | 0 position，1 velocity，2 effort，3 discrete_group（契约预留；当前宿主拒绝 3） |
+| InterfaceReference.channel | 0 position，1 velocity，2 effort，3 discrete_group（保留），4 stiffness，5 damping |
 | ControlState.controller_state | 0 Ready，1 Running，2 Stopping，3 Holding，4 Fault |
 | ControlState.stop_phase_state | 0 NotStarted，1 Active，2 Complete，3 Timeout，4 Failed |
 | SubmitCommand.admission | 0 Queued，1 Accepted，2 Rejected |
@@ -251,7 +251,7 @@ inline_rt 配置时尝试进程级 mlockall，失败告警并继续。框架只�
 | ABI v6 字段 | 语义 |
 |---|---|
 | AlgorithmCapabilities.rt_safe | 默认 false。实时插件仅在 configure 分配，恢复重锚也必须符合实时约束 |
-| AlgorithmConfig.command_channel_masks | 按资源逐项编码，位置为 1、速度为 2、力矩为 4，可按位组合 |
+| AlgorithmConfig.command_channel_masks | 按资源逐项编码，位置为 1、速度为 2、力矩为 4、刚度为 16、阻尼为 32，可按位组合，全部五通道为 0x37 |
 | ObservationBinding.interface_name | 与资源名配对的原始接口名，可区分传感器分量 |
 | CycleInput.actual_dt_s、step_deadline_ns、mode_epoch | 实测周期间隔（秒）、绝对单调截止时间（纳秒，0 表示未设置）、上一有效输出代次 |
 
@@ -305,10 +305,12 @@ ros2 service call /piper_controller/dump_flight_recorder std_srvs/srv/Trigger '{
 
 | 策略 | 所需通道 | 急停输出 |
 | --- | --- | --- |
-| hold_position | position | 首拍锁定实测位，反馈无效时保持上次有限参考 |
-| zero_velocity | velocity | 速度归零 |
-| zero_effort | effort | 力矩归零 |
+| hold_position | position | 首拍锁定实测位，反馈无效时保持上次有限参考，恢复安全刚度与阻尼 |
+| zero_velocity | velocity | 速度与刚度归零，恢复安全阻尼 |
+| zero_effort | effort | 力矩、刚度、阻尼归零 |
 | delegate_to_algorithm | 任一 | 保留最后参考，随后仅采用本次 Stop 的制动或保持输出，等待插件进入 Holding |
+
+上述策略仅写已认领的接口。恢复安全增益时优先用激活时读取的正预置值，否则沿用最后有效参考。外部算法可调用 `client.send_refs(pos={'joint1': 0.2}, stiffness={'joint1': 20}, damping={'joint1': 2})`，也可单独调用 `send_stiffness` 或 `send_damping`。转动关节单位分别为 N·m/rad 和 N·m·s/rad，移动关节为 N/m 和 N·s/m。
 
 前三种策略均保持已认领的位置通道，速度和力矩通道全部归零。宿主持续写参考，不调用驱动 disable。
 

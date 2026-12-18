@@ -92,7 +92,7 @@ private:
 	std::vector<std::string> obs_interfaces_;
 	std::string health_mode_;
 	bool strict_health_ = true, simulation_clock_ = false;
-	std::vector<std::array<int, 3>> routes_;
+	std::vector<std::array<int, unistackbot_algorithm::kMaxCommandChannelCount>> routes_;
 	std::vector<std::size_t> loan_indices_;
 	CommandSlot io_storage_;
 	std::string command_iface_ = "position";
@@ -120,6 +120,7 @@ private:
 	rclcpp::TimerBase::SharedPtr state_timer_;
 
 	// RT↔宿主缓存
+	std::vector<double> safe_hold_refs_;
 	std::vector<double> last_refs_;      // 命令接口序的参考值
 	bool refs_valid_ = false;
 	std::atomic<bool> anchored_ = false;

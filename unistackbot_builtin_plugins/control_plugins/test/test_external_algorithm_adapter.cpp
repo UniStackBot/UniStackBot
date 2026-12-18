@@ -26,7 +26,7 @@ int main(int argc, char ** argv) {
 		std::snprintf(names[i],sizeof(names[i]),"axis%zu",i);
 		std::strcpy(rows[i].resource,names[i]);
 		fields[i] = {.25,true,true,1,1};
-		file << "  " << names[i] << ": {min_pos: -1, max_pos: 1, max_vel: 0.5, max_effort: 0.75, max_step_delta: 0.1}\n";
+		file << "  " << names[i] << ": {min_pos: -1, max_pos: 1, max_vel: 0.5, max_effort: 0.75, max_step_delta: 0.1, max_kp: 40, max_kd: 5, default_kp: 20, default_kd: 2}\n";
 		for (uint8_t c = 0; c < 3; ++c) commands[3*i+c] = {i,c,0,5.,c == 2};
 	}
 	file.close();
@@ -90,5 +90,37 @@ int main(int argc, char ** argv) {
 	assert(plugin.submit(cmd, in.observation).kind == AdmissionKind::kRejected);
 	cmd.direct_refs.count = 178;
 	assert(plugin.submit(cmd, in.observation).kind == AdmissionKind::kAccepted);
+	masks[0] = kSupportedJointChannelMask;
+	cfg.command_resources.count = cfg.command_channel_masks.count = cfg.observation_bindings.count = 1;
+	in.observation.fields.count = 1;
+	assert(plugin.configure(cfg).code == Status::kOk);
+	assert(plugin.activate(in.observation).module_initialized);
+	commands[3] = {0,4,0,60,false};
+	commands[4] = {0,5,0,1,false};
+	cmd.direct_refs.count = 5;
+	auto gains = [&](double kp, double kd) {
+		CycleOutput frame{};
+		frame.refs = {output.data(),0,output.size()};
+		frame.events = {&event,0,1};
+		assert(plugin.step(in,frame)==StepResult::kNewReference && frame.refs.count==5);
+		assert(output[3].channel==4 && output[3].value==kp && output[4].channel==5 && output[4].value==kd);
+	};
+	const auto start = allocations;
+	for (int i=0; i<5000; ++i) {
+		assert(plugin.submit(cmd,in.observation).kind==AdmissionKind::kAccepted);
+		gains(40,1);
+	}
+	commands[4].value=-1;
+	assert(plugin.submit(cmd,in.observation).reason==AdmissionReason::kInputInvalid);
+	std::this_thread::sleep_for(std::chrono::milliseconds(70));
+	gains(20,2);
+	commands[4].value=9;
+	assert(plugin.submit(cmd,in.observation).kind==AdmissionKind::kAccepted);
+	gains(40,5);
+	cmd.type=CommandType::kStop;
+	assert(plugin.submit(cmd,in.observation).kind==AdmissionKind::kAccepted);
+	gains(20,2);
+	assert(allocations==start);
+	std::puts("PASS dynamic gain clamps, stop and timeout, 5000 cycles heap_calls=0");
 	std::puts("PASS 60 axes, 180 channels, allocation-free submit/step, finite inputs, clamps, watchdog, stale latch and recovery");
 }

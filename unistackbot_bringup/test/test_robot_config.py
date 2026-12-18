@@ -625,6 +625,46 @@ class RobotConfigTest(unittest.TestCase):
                             self.assertEqual(cfg.controllers[host]['ros__parameters'][key],
                                              real.controllers[host]['ros__parameters'][key])
 
+    def test_dynamic_gains(self):
+        self.spec = yaml.safe_load((self.share('unistackbot_description')/'robots/piper/robot.yaml').read_text())
+        channels = ['position', 'velocity', 'effort', 'stiffness', 'damping']
+        self.spec['resource_overrides'] = {'joint1': {'channels': channels}}
+        axis = dict(gains=dict(kp=20, kd=2), limits=dict(max_kp=40, max_kd=4))
+
+        def load(backend):
+            overlay = self.site(hardware={'parts': {'piper': {'joints': {'joint1': axis}}}})
+            return self.external(backend=backend, overlay=overlay, algorithm_mode='external')
+
+        for backend in ('mock', 'real'):
+            cfg = load(backend)
+            joint = ET.fromstring(cfg.urdf_xml).find("ros2_control/joint[@name='joint1']")
+            self.assertEqual([c.get('name') for c in joint.findall('command_interface')], channels)
+            if backend == 'real':
+                self.assertEqual(joint.findtext("param[@name='dynamic_gains']"), 'true')
+            host = 'piper_external_controller'
+            binding = cfg.controllers[host]['ros__parameters']['command_bindings']
+            self.assertEqual(binding['resource'][:5], ['joint1'] * 5)
+            self.assertEqual(binding['channel'][:5], channels)
+            rows = cfg.private_configs[host]['joints']
+            self.assertNotIn('max_kp', rows['joint2'])
+            self.assertEqual([rows['joint1'][k] for k in ('max_kp', 'max_kd', 'default_kp', 'default_kd')],
+                             [40, 4, 20, 2])
+        for backend in ('mujoco', 'gz'):
+            with self.assertRaisesRegex(ValueError, 'software PD'):
+                load(backend)
+        for limits in ({}, {'max_kp': 40}, {'max_kp': 19, 'max_kd': 4}, {'max_kd': 4}):
+            axis['limits'] = limits
+            with self.assertRaises(ValueError):
+                load('mock')
+        axis['limits'] = dict(max_kp=40, max_kd=4)
+        for bad in ([], ['position'] * 2, ['stiffness'], ['unsupported']):
+            self.spec['resource_overrides']['joint1']['channels'] = bad
+            with self.assertRaises(ValueError):
+                load('mock')
+        self.spec['resource_overrides']['joint1'] = dict(channel='position', channels=channels)
+        with self.assertRaises(ValueError):
+            load('mock')
+
     def test_board_generation(self):
         fixture = BRINGUP.parent/'test/fixtures/real_udp_loopback/v2'
         self.assertNotIn('<ros2_control', (fixture/'arm.urdf').read_text())

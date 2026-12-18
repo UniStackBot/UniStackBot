@@ -67,6 +67,49 @@ void reject(const hardware_interface::HardwareInfo & info)
 	assert(!g_cap);  // refused before master creation
 }
 
+void checkGains()
+{
+	auto info = mixedRobot();
+	auto & joint = info.joints[3];
+	for (const auto * name : {"stiffness", "damping"}) {
+		hardware_interface::InterfaceInfo iface{};
+		iface.name = name;
+		joint.command_interfaces.push_back(iface);
+	}
+	reject(info);
+	joint.parameters["max_kp"] = "40";
+	reject(info);
+	joint.parameters["max_kd"] = "0.1";
+	reject(info);
+	joint.parameters["max_kd"] = "4";
+	RobotSystem robot;
+	assert(robot.on_init(info) == CallbackReturn::SUCCESS && g_cap->config.nodes[3].dynamic_gains);
+	rclcpp_lifecycle::State state;
+	assert(robot.on_configure(state) == CallbackReturn::SUCCESS);
+	assert(robot.on_activate(state) == CallbackReturn::SUCCESS);
+	auto cmd = robot.export_command_interfaces();
+	assert(cmd.size() == 8 && cmd[6].get_name()=="mixed/stiffness" && cmd[7].get_name()=="mixed/damping");
+	assert(cmd[6].get_value()==12 && cmd[7].get_value()==.5);
+	const rclcpp::Time now(0);
+	const auto dt = rclcpp::Duration::from_seconds(.002);
+	assert(robot.read(now, dt) == return_type::OK);
+	auto write = [&](double kp, double kd) {
+		cmd[4].set_value(1);
+		cmd[6].set_value(kp);
+		cmd[7].set_value(kd);
+		assert(robot.write(now, dt) == return_type::OK);
+		return g_cap->last_cmd_[3];
+	};
+	const auto valid = write(20, 2);
+	assert(valid.position==1 && valid.kp==20 && valid.kd==2);
+	for (double bad : {-1., 41., std::numeric_limits<double>::quiet_NaN()})
+		for (auto f : {write(bad, 2), write(20, bad)}) {
+			assert(f.kp==12 && f.kd==.5 && f.mode==NM::kRun);
+			assert(f.position==.40+.03 && !f.speed && !f.tau);
+		}
+	assert(robot.on_deactivate(state) == CallbackReturn::SUCCESS);
+}
+
 void checkChannels()
 {
 	auto info = mixedRobot();
@@ -392,6 +435,7 @@ int main()
 	assert(registerMaster("capture_udp", &makeCapture));
 	assert(registerBusConfigurator("capture_udp", &configureUdpBoard));
 	checkChannels();
+	checkGains();
 	checkBusState();
 	checkSensors();
 	checkBusAnchor(true);

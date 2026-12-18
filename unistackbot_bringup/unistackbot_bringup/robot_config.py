@@ -7,9 +7,9 @@ from pathlib import Path
 import yaml
 
 from .config_sources import Sources, discover_robots, mapping, merge, read_yaml, resolve_file
-from .declarative import algorithms, private_yaml, topology
+from .declarative import GAINS, algorithms, private_yaml, topology
 from .hardware_config import VERSION, compile_hardware, generate_systems
-from .model_config import expand, joint_limits, number
+from .model_config import set_param, expand, joint_limits, number
 
 
 class ParameterDumper(yaml.SafeDumper):
@@ -302,6 +302,39 @@ def load_robot(share, *, robot='', config='', backend='', mode='', algorithm_mod
         plan = mapping(modes[mode][algorithm_mode], 'mode configuration')
     else:
         controllers, owned, active, inactive = topology(spec, limits, root, runtime, mode, choice)
+        # Include standby controllers. A hot switch cannot add hardware interfaces.
+        params_by_axis = {name: params for _, axes in buses.values() for name, params in axes.items()}
+        for joints in owned.values():
+            for name, row in joints.items():
+                dynamic = set(row['channels']).intersection(GAINS)
+                if dynamic and backend in ('mujoco', 'gz'):
+                    raise ValueError('mujoco_ros2_control/gz_ros2_control only support position/velocity/effort; '
+                                     'use effort software PD or stiffness/damping on mock/real')
+                params = params_by_axis.get(name, {})
+                for channel in dynamic:
+                    key = GAINS[channel]
+                    cap = 'max_' + key
+                    if row.get(cap, 0) <= 0:
+                        raise ValueError(f'{name}: {channel} requires positive {cap}')
+                    default = params.get(key, params.get('slot_pcl_' + key))
+                    if default is not None:
+                        row['default_' + key] = default
+                if dynamic or len(row['channels']) > 1:
+                    joint = root.find(f"ros2_control/joint[@name='{name}']")
+                    if joint is None:
+                        raise ValueError(f'{name}: missing hardware joint')
+                    if backend == 'mock':
+                        for old in joint.findall('command_interface'):
+                            joint.remove(old)
+                        for c in row['channels']:
+                            ET.SubElement(joint, 'command_interface', name=c)
+                        for c in dynamic:
+                            key = GAINS[c]
+                            set_param(joint, 'max_' + key, row['max_' + key])
+                            set_param(joint, key, row.get('default_' + key, 0))
+                            if joint.find(f"state_interface[@name='{c}']") is None:
+                                ET.SubElement(joint, 'state_interface', name=c)
+        xml = ET.tostring(root, encoding='unicode')
         plan = dict(active=active, inactive=inactive)
         for host, joints in owned.items():
             profile = profiles_by_host[host]

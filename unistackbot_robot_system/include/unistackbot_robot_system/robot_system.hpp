@@ -73,8 +73,14 @@ private:
 	double wait_ready_s_{0.0};   // >0: on_activate 等总线 state() 离开 kUnknown + 发使能意图; 0=不等
 	std::vector<unistackbot_protocol::NodeCommand> cmd_tx_;
 	std::vector<double> cmd_pos_, cmd_vel_, cmd_eff_;
-	std::vector<bool> has_cmd_pos_, has_cmd_vel_, has_cmd_eff_;
-	std::vector<double> default_kp_, default_kd_;
+	std::vector<bool> has_cmd_pos_, has_cmd_vel_, has_cmd_eff_, has_cmd_kp_, has_cmd_kd_;
+	std::vector<double> default_kp_, default_kd_, cmd_kp_, cmd_kd_, max_kp_, max_kd_;
+	struct GainLog {
+		GainLog();
+		~GainLog();
+	};
+	std::unique_ptr<GainLog> gain_log_;
+	std::uint64_t gain_errors_{};
 	std::vector<std::uint8_t> node_ids_;
 	std::vector<double> state_pos_;
 	std::vector<double> state_vel_;

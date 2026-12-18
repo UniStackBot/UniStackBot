@@ -24,7 +24,8 @@ class ExternalAlgorithmAdapter final : public ControlAlgorithm
 		std::uint8_t mask{};
 		std::size_t position_row{};
 		double min_pos{}, max_pos{}, max_vel{}, max_effort{}, max_step{};
-		std::array<Channel, 3> channels{};
+		double defaults[2]{}, maxima[2]{};
+		std::array<Channel, kMaxCommandChannelCount> channels{};
 	};
 	std::vector<Axis> axes_;
 	double timeout_{};
@@ -35,9 +36,10 @@ class ExternalAlgorithmAdapter final : public ControlAlgorithm
 
 	void hold() {
 		for (auto & axis : axes_) {
-			for (size_t c = 0; c < 3; ++c) {
+			for (size_t c = 0; c < kMaxCommandChannelCount; ++c) {
 				auto & slot = axis.channels[c];
-				if (c) slot.current = 0;
+				if (c == 1 || c == 2) slot.current = 0;
+				if (c >= 4 && axis.defaults[c-4] > 0) slot.current = axis.defaults[c-4];
 				slot.target = slot.current;
 				slot.feedforward = false;
 			}
@@ -71,12 +73,20 @@ public:
 				auto & a = axes_[i];
 				a.name = cfg.command_resources[i];
 				a.mask = cfg.command_channel_masks[i];
-				if (!a.mask || a.mask > 7) return r;
+				if (!a.mask || (a.mask & ~kSupportedJointChannelMask)) return r;
 				auto limits = doc["joints"][a.name];
 				a.min_pos = limits["min_pos"].as<double>();
 				a.max_pos = limits["max_pos"].as<double>();
 				a.max_vel = limits["max_vel"].as<double>();
 				a.max_effort = limits["max_effort"].as<double>();
+				for (unsigned g = 0; g < 2; ++g) {
+					const auto maximum = limits[g ? "max_kd" : "max_kp"];
+					const auto preset = limits[g ? "default_kd" : "default_kp"];
+					const double cap = a.maxima[g] = maximum ? maximum.as<double>() : 0.;
+					const double safe = a.defaults[g] = preset ? preset.as<double>() : 0.;
+					if (!std::isfinite(safe) || !std::isfinite(cap) || safe < 0 || safe > cap ||
+						((a.mask & (1u << (4+g))) && cap <= 0)) return r;
+				}
 				a.max_step = limits["max_step_delta"].as<double>();
 				for (double x : {a.min_pos,a.max_pos,a.max_vel,a.max_effort,a.max_step})
 					if (!std::isfinite(x)) return r;
@@ -107,6 +117,11 @@ public:
 			const double pos = obs.fields[a.position_row].value;
 			if (pos < a.min_pos || pos > a.max_pos) return {Status::kInvalid, {}, false};
 			a.channels = {};
+			for (unsigned g = 0; g < 2; ++g) {
+				auto & slot = a.channels[4+g];
+				slot.current = slot.target = a.defaults[g];
+				slot.used = (a.mask & (1u << (4+g))) && slot.current > 0;
+			}
 			a.channels[0].current = a.channels[0].target = pos;
 		}
 		state_ = AlgorithmState::kReady;
@@ -124,7 +139,7 @@ public:
 		if (!direct && cmd.type != CommandType::kJointServo)
 			return {AdmissionKind::kRejected, AdmissionReason::kUnsupportedCmd, 0, false};
 		size_t n = direct ? cmd.direct_refs.count : cmd.values.count;
-		if (!n || n > axes_.size()*3 || (direct && !cmd.direct_refs.data) ||
+		if (!n || n > axes_.size()*5 || (direct && !cmd.direct_refs.data) ||
 			(!direct && (!cmd.joint_targets.data || !cmd.values.data || n != cmd.joint_targets.count))) return invalid;
 		auto reference = [&](size_t i) -> InterfaceReference {
 			if (direct) return cmd.direct_refs[i];
@@ -135,7 +150,7 @@ public:
 		for (auto & a : axes_) for (auto & slot : a.channels) slot.seen = false;
 		for (size_t i = 0; i < n; ++i) {
 			const auto r = reference(i);
-			if (r.resource_index >= axes_.size() || r.channel >= 3 || r.element || !std::isfinite(r.value)) return invalid;
+			if (r.resource_index >= axes_.size() || !isSupportedJointChannel(r.channel) || (r.channel >= 4 && r.value < 0) || r.element || !std::isfinite(r.value)) return invalid;
 			auto & slot = axes_[r.resource_index].channels[r.channel];
 			if (!(axes_[r.resource_index].mask & (1u << r.channel)) || slot.seen) return invalid;
 			slot.seen = true;
@@ -145,7 +160,8 @@ public:
 			auto & a = axes_[r.resource_index];
 			auto & slot = a.channels[r.channel];
 			const double limit = r.channel == 1 ? a.max_vel : a.max_effort;
-			slot.target = r.channel ? std::clamp(r.value,-limit,limit) : std::clamp(r.value,a.min_pos,a.max_pos);
+			slot.target = r.channel >= 4 ? std::min(r.value, a.maxima[r.channel-4]) :
+				r.channel ? std::clamp(r.value,-limit,limit) : std::clamp(r.value,a.min_pos,a.max_pos);
 			slot.used = true;
 			slot.feedforward = r.feedforward;
 		}
@@ -172,11 +188,11 @@ public:
 		out.refs.count = 0;
 		for (size_t i = 0; i < axes_.size(); ++i) {
 			auto & a = axes_[i];
-			for (uint8_t c = 0; c < 3; ++c) {
+			for (uint8_t c = 0; c < kMaxCommandChannelCount; ++c) {
 				auto & slot = a.channels[c];
 				if (!slot.used) continue;
 				if (!out.refs.data || out.refs.count >= out.refs.capacity) return StepResult::kFault;
-				slot.current = std::clamp(slot.target,slot.current-a.max_step,slot.current+a.max_step);
+				slot.current = c >= 4 ? slot.target : std::clamp(slot.target,slot.current-a.max_step,slot.current+a.max_step);
 				out.refs[out.refs.count++] = {i,c,0,slot.current,slot.feedforward};
 			}
 		}

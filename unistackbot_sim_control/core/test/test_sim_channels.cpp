@@ -24,12 +24,30 @@ int main()
 		if (name == "locked") joint.parameters["motion"] = "false";
 		info.joints.push_back(joint);
 	}
+	auto & arm = info.joints.front();
+	for (const auto * name : {"stiffness","damping"}) {
+		InterfaceInfo iface{};
+		iface.name = name;
+		arm.command_interfaces.push_back(iface);
+		arm.state_interfaces.push_back(iface);
+	}
+	arm.parameters["kp"]="20";
+	arm.parameters["kd"]="2";
+	auto reject = [&] {
+		unistackbot_sim_control::SimControlHardware bad;
+		assert(bad.on_init(info)==CallbackReturn::ERROR);
+	};
+	reject();
+	arm.parameters["max_kp"]="30";
+	reject();
+	arm.parameters["max_kd"]="3";
 	unistackbot_sim_control::SimControlHardware hw;
 	assert(hw.on_init(info) == CallbackReturn::SUCCESS);
 	auto commands = hw.export_command_interfaces();
 	auto states = hw.export_state_interfaces();
-	assert(commands.size() == 6 && states.size() == 24);
+	assert(commands.size() == 8 && states.size() == 26);
 	assert(hw.on_activate(rclcpp_lifecycle::State{}) == CallbackReturn::SUCCESS);
+	assert(commands[2].get_value()==20 && commands[3].get_value()==2);
 	for (auto & cmd : commands)
 		cmd.set_value(cmd.get_interface_name() == "position" ? .75 : 1.);
 	auto value = [&](const char * key) {
@@ -44,6 +62,7 @@ int main()
 	for (int i = 0; i < 3; ++i) {
 		tick();
 		assert(value("arm/position") == .25 && value("arm/effort") == 0);
+		assert(value("arm/stiffness")==20 && value("arm/damping")==2);
 		assert(value("wheel/position") == .25);
 	}
 	tick();
@@ -56,6 +75,12 @@ int main()
 	std::uint64_t ns{};
 	assert(unistackbot_common::decodeUint64(value("locked/feedback_stamp_hi"),
 		value("locked/feedback_stamp_lo"), ns) && ns > 0);
+	assert(value("arm/stiffness")==1 && value("arm/damping")==1);
+	for (double bad : {-1.,31.,std::numeric_limits<double>::quiet_NaN()}) {
+		commands[2].set_value(bad);
+		for (int i=0; i<4; ++i) tick();
+		assert(value("arm/stiffness")==20 && value("arm/damping")==2);
+	}
 	assert(hw.on_deactivate(rclcpp_lifecycle::State{}) == CallbackReturn::SUCCESS);
 	std::puts("PASS two command cycles + one state cycle, position+effort, velocity integration/limits, motion gate and passive axis");
 }

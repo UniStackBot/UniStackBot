@@ -12,6 +12,7 @@
 
 #include "pluginlib/class_list_macros.hpp"
 #include "rclcpp/logging.hpp"
+#include "ulog/ulog.hpp"
 #include "unistackbot_bus/master_factory.hpp"
 #include "unistackbot_statemachine/neutral_state.hpp"
 #include "unistackbot_udp_board/udp_master.hpp"
@@ -22,6 +23,10 @@ namespace unistackbot_robot_system
 {
 
 static auto & logger() { static auto lg = rclcpp::get_logger("robot_system"); return lg; }
+
+// RT writers only enqueue throttled messages. ROS logging runs at lifecycle boundaries.
+RobotSystem::GainLog::GainLog() { unistackbot_common::ulog_init({}); }
+RobotSystem::GainLog::~GainLog() { unistackbot_common::ulog_shutdown(); }
 
 void RobotSystem::registerKnownBuses()
 {
@@ -90,7 +95,12 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 		return CallbackReturn::ERROR;
 	if (params.count("protocol")) raw.protocol = params.at("protocol");
 	if (params.count("statemachine")) raw.statemachine = params.at("statemachine");
-	for (const auto & joint : info_.joints) raw.joints.push_back({joint.name, joint.parameters});
+	for (const auto & joint : info_.joints) {
+		raw.joints.push_back({joint.name, joint.parameters});
+		for (const auto & ci : joint.command_interfaces)
+			if (ci.name == "stiffness" || ci.name == "damping")
+				raw.joints.back().params["dynamic_gains"] = "true";
+	}
 
 	std::unordered_set<std::string> names;
 	for (const auto & joint : raw.joints) names.insert(joint.name);
@@ -233,8 +243,18 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 	has_cmd_vel_.assign(n, false);
 	has_cmd_eff_.assign(n, false);
 	cruise_.assign(n, 0.0);
-	default_kp_.assign(n, 0.0);
-	default_kd_.assign(n, 0.0);
+	has_cmd_kp_.assign(n, false);
+	has_cmd_kd_.assign(n, false);
+	default_kp_.resize(n);
+	default_kd_.resize(n);
+	max_kp_.resize(n);
+	max_kd_.resize(n);
+	for (std::size_t i = 0; i < n; ++i) {
+		default_kp_[i] = cfg.nodes[i].default_kp;
+		default_kd_[i] = cfg.nodes[i].default_kd;
+		max_kp_[i] = cfg.nodes[i].max_kp;
+		max_kd_[i] = cfg.nodes[i].max_kd;
+	}
 	std::size_t motion_count = 0;
 	for (std::size_t i = 0; i < raw.joints.size(); ++i) {
 		const auto & joint = raw.joints[i];
@@ -250,6 +270,8 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 			const auto & name = channel.name;
 			if (name == "position" && !has_cmd_pos_[p]) has_cmd_pos_[p] = true;
 			else if (name == "velocity" && !has_cmd_vel_[p]) has_cmd_vel_[p] = true;
+			else if (name == "stiffness" && !has_cmd_kp_[p]) has_cmd_kp_[p] = true;
+			else if (name == "damping" && !has_cmd_kd_[p]) has_cmd_kd_[p] = true;
 			else if (name == "effort" && !has_cmd_eff_[p]) has_cmd_eff_[p] = true;
 			else {
 				RCLCPP_ERROR(logger(), "robot_system: unknown or duplicate command %s/%s",
@@ -257,9 +279,7 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 				return CallbackReturn::ERROR;
 			}
 		}
-		if (!readNumber(joint.params, "max_velocity", cruise_[p]) ||
-			!readNumber(joint.params, "kp", default_kp_[p]) ||
-			!readNumber(joint.params, "kd", default_kd_[p])) return CallbackReturn::ERROR;
+		if (!readNumber(joint.params, "max_velocity", cruise_[p])) return CallbackReturn::ERROR;
 		if (!parseDisabledPolicy(joint, disabled_policy_[p], error)) {
 			RCLCPP_ERROR(logger(), "%s", error.c_str());
 			return CallbackReturn::ERROR;
@@ -268,6 +288,11 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 			std::find(profile_allow.begin(), profile_allow.end(), joint.name) != profile_allow.end() :
 			joint.params.count("motion") && joint.params.at("motion") == "true";
 		motion_[p] = allowed && !info_.joints[i].command_interfaces.empty();
+		if (motion_[p] && ((has_cmd_kp_[p] && !(max_kp_[p] > 0)) ||
+			(has_cmd_kd_[p] && !(max_kd_[p] > 0)))) {
+			RCLCPP_ERROR(logger(), "%s: dynamic gains require positive limits", joint.name.c_str());
+			return CallbackReturn::ERROR;
+		}
 		if (motion_[p]) ++motion_count;
 	}
 	for (const auto & name : profile_allow) {
@@ -279,6 +304,11 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 	cmd_pos_.assign(n, 0.0);
 	cmd_vel_.assign(n, 0.0);
 	cmd_eff_.assign(n, 0.0);
+	if (std::find(has_cmd_kp_.begin(), has_cmd_kp_.end(), true) != has_cmd_kp_.end() ||
+		std::find(has_cmd_kd_.begin(), has_cmd_kd_.end(), true) != has_cmd_kd_.end())
+		gain_log_ = std::make_unique<GainLog>();
+	cmd_kp_ = default_kp_;
+	cmd_kd_ = default_kd_;
 	state_pos_.assign(n, 0.0);
 	state_vel_.assign(n, 0.0);
 	state_eff_.assign(n, 0.0);
@@ -343,6 +373,8 @@ hardware_interface::CallbackReturn RobotSystem::on_configure(const rclcpp_lifecy
 	// A批 R1: 重新 configure 清旧锚点/播种授权——首份有效快照重新播种前不发任何目标
 	for (auto * values : {&cmd_pos_, &cmd_vel_, &cmd_eff_, &state_pos_, &state_vel_, &state_eff_, &valid_})
 		std::fill(values->begin(), values->end(), 0.0);
+	std::copy(default_kp_.begin(), default_kp_.end(), cmd_kp_.begin());
+	std::copy(default_kd_.begin(), default_kd_.end(), cmd_kd_.begin());
 	std::fill(anchor_ok_.begin(), anchor_ok_.end(), false);
 	std::fill(seeded_.begin(), seeded_.end(), false);
 	return hardware_interface::CallbackReturn::SUCCESS;
@@ -387,6 +419,10 @@ hardware_interface::CallbackReturn RobotSystem::on_activate(const rclcpp_lifecyc
 
 hardware_interface::CallbackReturn RobotSystem::on_deactivate(const rclcpp_lifecycle::State &)
 {
+	if (gain_errors_) {
+		RCLCPP_ERROR(logger(), "rejected %llu invalid gain commands", static_cast<unsigned long long>(gain_errors_));
+		gain_errors_ = 0;
+	}
 	// 断使能意图 (与 on_activate 的 enable 对称; MasterBase 契约: 泵经安全机守卫下一拍发协议
 	// 断能帧)。语义警示: 断能 = 无保持力, 无刹车关节会掉——
 	// ros2_control deactivate 本义即"停止控制", 这是正确的安全默认。
@@ -456,7 +492,9 @@ std::vector<hardware_interface::CommandInterface> RobotSystem::export_command_in
 		if (!motion_[p]) continue;
 		for (const auto & channel : info_.joints[i].command_interfaces) {
 			auto * value = channel.name == "position" ? &cmd_pos_[p] :
-				channel.name == "velocity" ? &cmd_vel_[p] : &cmd_eff_[p];
+				channel.name == "velocity" ? &cmd_vel_[p] :
+				channel.name == "stiffness" ? &cmd_kp_[p] :
+				channel.name == "damping" ? &cmd_kd_[p] : &cmd_eff_[p];
 			interfaces.emplace_back(logical_names_[i], channel.name, value);
 		}
 	}
@@ -549,11 +587,22 @@ hardware_interface::return_type RobotSystem::write(const rclcpp::Time &, const r
 			cmd.position = has_cmd_pos_[i] ? cmd_pos_[i] : (anchor_ok_[i] ? state_pos_[i] : 0.0);
 			cmd.speed = has_cmd_vel_[i] ? cmd_vel_[i] : cruise_[i];
 			cmd.tau = has_cmd_eff_[i] ? cmd_eff_[i] : 0.0;
-			cmd.kp = default_kp_[i];
-			cmd.kd = default_kd_[i];
+			cmd.kp = cmd_kp_[i];
+			cmd.kd = cmd_kd_[i];
+			if ((has_cmd_kp_[i] && !(cmd.kp >= 0 && cmd.kp <= max_kp_[i])) ||
+				(has_cmd_kd_[i] && !(cmd.kd >= 0 && cmd.kd <= max_kd_[i]))) {
+				cmd.position = anchor_ok_[i] ? state_pos_[i] : 0.0;
+				cmd.speed = cmd.tau = 0;
+				cmd.kp = default_kp_[i];
+				cmd.kd = default_kd_[i];
+				++gain_errors_;
+				ULOG_ERROR_THROTTLE_MS(1000, "invalid gain on axis %zu: holding measured position", i);
+			}
 		} else if (disabled_policy_[i] == unistackbot_bus::DisabledHoldPolicy::kHoldPosition && anchor_ok_[i]) {
 			cmd.mode = unistackbot_protocol::NodeMode::kRun;
 			cmd.position = state_pos_[i];
+			cmd.kp = default_kp_[i];
+			cmd.kd = default_kd_[i];
 		}
 	}
 	master_->publish_cmd(cmd_tx_);

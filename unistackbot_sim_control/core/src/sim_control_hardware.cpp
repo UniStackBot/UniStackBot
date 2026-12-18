@@ -139,6 +139,8 @@ hardware_interface::CallbackReturn SimControlHardware::on_init(const hardware_in
 	}
 	state_velocity_.assign(joint_count, 0.0);
 	state_effort_.assign(joint_count, 0.0);
+	stiffness_.assign(joint_count, {});
+	damping_.assign(joint_count, {});
 
 	// 第一遍: 名字索引 / 限位 / 速度上限 / 接口契约校验
 	std::unordered_map<std::string, size_t> joint_index;
@@ -176,7 +178,20 @@ hardware_interface::CallbackReturn SimControlHardware::on_init(const hardware_in
 			if (value != "true" && value != "false") return hardware_interface::CallbackReturn::ERROR;
 			meta.motion = value == "true";
 		}
+		auto parse = [&](Gain & g, const char * key, const char * cap) {
+			const auto & p = joint.parameters;
+			if (p.count(key) && !toDouble(p.at(key), g.safe)) return false;
+			if (p.count(cap) && (!toDouble(p.at(cap), g.limit) || !std::isfinite(g.limit) || g.limit < 0)) return false;
+			g.reset();
+			return g.accepts(g.safe);
+		};
+		if (!parse(stiffness_[i], "kp", "max_kp") || !parse(damping_[i], "kd", "max_kd"))
+			return hardware_interface::CallbackReturn::ERROR;
 		for (const auto & ci : joint.command_interfaces) {
+			if (std::count_if(joint.command_interfaces.begin(), joint.command_interfaces.end(),
+				[&](const auto & c){return c.name == ci.name;}) > 1) return hardware_interface::CallbackReturn::ERROR;
+			if (ci.name == "stiffness" && (!meta.motion || stiffness_[i].limit > 0)) continue;
+			if (ci.name == "damping" && (!meta.motion || damping_[i].limit > 0)) continue;
 			if (ci.name == "position") meta.position_command = true;
 			else if (ci.name == "velocity") meta.velocity_command = true;
 			else if (ci.name != "effort") return hardware_interface::CallbackReturn::ERROR;
@@ -190,7 +205,7 @@ hardware_interface::CallbackReturn SimControlHardware::on_init(const hardware_in
 				has_position = true;
 			}
 			else if (si.name != hardware_interface::HW_IF_VELOCITY && si.name != hardware_interface::HW_IF_EFFORT &&
-				si.name != "feedback_valid" && si.name != "feedback_stamp_hi" && si.name != "feedback_stamp_lo")
+				si.name != "stiffness" && si.name != "damping" && si.name != "feedback_valid" && si.name != "feedback_stamp_hi" && si.name != "feedback_stamp_lo")
 			{
 				ULOG_ERROR("Joint '%s' declares unsupported state interface '%s'", joint.name.c_str(), si.name.c_str());
 				return hardware_interface::CallbackReturn::ERROR;
@@ -299,6 +314,9 @@ std::vector<hardware_interface::StateInterface> SimControlHardware::export_state
 			{
 				interfaces.emplace_back(info_.joints[i].name, si.name, &observed_velocity_[i]);
 			}
+			else if (si.name == "stiffness" || si.name == "damping")
+				interfaces.emplace_back(info_.joints[i].name, si.name,
+					si.name == "stiffness" ? &stiffness_[i].observed : &damping_[i].observed);
 			else if (si.name == hardware_interface::HW_IF_EFFORT)
 			{
 				interfaces.emplace_back(info_.joints[i].name, si.name, &observed_effort_[i]);
@@ -315,6 +333,11 @@ std::vector<hardware_interface::CommandInterface> SimControlHardware::export_com
 	for (size_t i = 0; i < cmd_position_.size(); ++i)
 	{
 		for (const auto & ci : info_.joints[i].command_interfaces) {
+			if (ci.name == "stiffness" || ci.name == "damping") {
+				interfaces.emplace_back(info_.joints[i].name, ci.name,
+					ci.name == "stiffness" ? &stiffness_[i].command : &damping_[i].command);
+				continue;
+			}
 			auto & buffer = ci.name == "position" ? cmd_position_ : ci.name == "velocity" ? cmd_velocity_ : cmd_effort_;
 			interfaces.emplace_back(info_.joints[i].name, ci.name, &buffer[i]);
 		}
@@ -402,8 +425,10 @@ hardware_interface::CallbackReturn SimControlHardware::on_activate(const rclcpp_
 		std::chrono::steady_clock::now().time_since_epoch()).count();
 	for (std::size_t i = 0; i < joints_.size(); ++i) {
 		cmd_velocity_[i] = cmd_effort_[i] = 0;
+		stiffness_[i].reset();
+		damping_[i].reset();
 		for (auto * delay : {&cmd_delay_, &state_delay_})
-			for (auto & slot : delay->slots) slot[i] = {anchor_[i], 0, 0, stamp};
+			for (auto & slot : delay->slots) slot[i] = {anchor_[i], 0, 0, stamp, stiffness_[i].safe, damping_[i].safe};
 	}
 	last_cmd_ = cmd_position_;
 	last_state_ = state_position_;
@@ -583,7 +608,9 @@ hardware_interface::return_type SimControlHardware::read(const rclcpp::Time & /*
 	const std::uint64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
 		std::chrono::steady_clock::now().time_since_epoch()).count();
 	for (std::size_t i = 0; i < joints_.size(); ++i) {
-		auto sample = state_delay_.exchange(i, {state_position_[i], state_velocity_[i], state_effort_[i], now});
+		auto sample = state_delay_.exchange(i, {state_position_[i], state_velocity_[i], state_effort_[i], now, stiffness_[i].applied, damping_[i].applied});
+		stiffness_[i].observed = sample.kp;
+		damping_[i].observed = sample.kd;
 		observed_position_[i] = sample.position;
 		observed_velocity_[i] = sample.velocity;
 		observed_effort_[i] = sample.effort;
@@ -609,7 +636,17 @@ hardware_interface::return_type SimControlHardware::write(const rclcpp::Time & /
 			{
 				continue;   // mimic 命令由源关节派生, 不独立设门
 			}
-			auto cmd = cmd_delay_.exchange(i, {cmd_position_[i], cmd_velocity_[i], cmd_effort_[i], 0});
+			auto cmd = cmd_delay_.exchange(i, {cmd_position_[i], cmd_velocity_[i], cmd_effort_[i], 0,
+				stiffness_[i].command, damping_[i].command});
+			const bool valid = stiffness_[i].accepts(cmd.kp) && damping_[i].accepts(cmd.kd);
+			if (!valid) {
+				cmd.position = state_position_[i];
+				cmd.velocity = cmd.effort = 0;
+				++fault_cmd_clamped_;
+				warned = true;
+			}
+			stiffness_[i].applied = valid && joints_[i].motion ? cmd.kp : stiffness_[i].safe;
+			damping_[i].applied = valid && joints_[i].motion ? cmd.kd : damping_[i].safe;
 			const auto & joint = joints_[i];
 			state_effort_[i] = joint.motion && std::isfinite(cmd.effort) ? cmd.effort : 0;
 			double c = joint.motion ? cmd.position : anchor_[i];

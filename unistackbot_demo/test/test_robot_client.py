@@ -40,6 +40,19 @@ class TestRobotClient(TestCase):
         self.robot.send_efforts({'a': .1})
         self.assertEqual(self.robot.sequence, 3)
 
+    def test_dynamic_gains(self):
+        self.robot.send_refs(pos={'a': 1}, vel={'a': 2}, eff={'a': 3}, stiffness={'a': 4}, damping={'a': 5})
+        def last():
+            return [(x.channel, x.value) for x in self.robot.publisher.publish.call_args.args[0].direct_refs]
+        self.assertEqual(last(), [(0, 1.), (1, 2.), (2, 3.), (4, 4.), (5, 5.)])
+        for send, channel in [(self.robot.send_stiffness, 4), (self.robot.send_damping, 5)]:
+            send({'a': 0})
+            self.assertEqual(last(), [(channel, 0.)])
+            for bad in (-1, float('nan'), float('inf')):
+                with self.assertRaises(ValueError):
+                    send({'a': bad})
+        self.assertEqual(self.robot.publisher.publish.call_count, 3)
+
     def test_mapping(self):
         msg = ControlState(observation_names=['j', 'imu', 'j', 'j', 'j2'],
                            observation_values=[1., 2., 3., 4., 5.],
