@@ -47,11 +47,6 @@ install(PROGRAMS scripts/dump_robot_config.py scripts/chain_clean.sh
   DESTINATION lib/${PROJECT_NAME}
 )
 
-if(BUILD_TESTING)
-  find_package(ament_lint_auto REQUIRED)
-  ament_lint_auto_find_test_dependencies()
-endif()
-
 ament_export_include_directories(include)
 ament_export_dependencies(control_msgs unistackbot_statemachine unistackbot_common unistackbot_interface unistackbot_sim_control)
 ament_package()

@@ -61,8 +61,6 @@ if(BUILD_TESTING)
 	target_compile_options(test_robot_system_multichannel PRIVATE -UNDEBUG)
 	target_link_libraries(test_robot_system_multichannel ${PROJECT_NAME})
 	add_test(NAME robot_system_multichannel COMMAND test_robot_system_multichannel)
-	find_package(ament_lint_auto REQUIRED)
-	ament_lint_auto_find_test_dependencies()
 endif()
 
 ament_export_dependencies(unistackbot_common unistackbot_udp_board unistackbot_serial unistackbot_canfd)

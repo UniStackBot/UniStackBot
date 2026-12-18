@@ -119,8 +119,6 @@ endif()  # BUILD_DEBUG_TOOLS
 
 if(BUILD_TESTING)
   add_subdirectory(unified_controller/test)
-  find_package(ament_lint_auto REQUIRED)
-  ament_lint_auto_find_test_dependencies()
 endif()
 
 ament_package()

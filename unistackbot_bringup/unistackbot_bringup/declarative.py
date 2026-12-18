@@ -103,7 +103,11 @@ def topology(spec, limits, root, runtime, mode, algorithm_mode):
     if overrides.keys() - limits.keys():
         raise ValueError('unknown resource_overrides')
     manager = {'joint_state_broadcaster': {'type': 'joint_state_broadcaster/JointStateBroadcaster'}}
-    controllers = {'/**': {'ros__parameters': {}}, 'controller_manager': {'ros__parameters': manager}}
+    # JSB 只做状态汇聚, 高接口数机型 (G1/R1 Pro) 500Hz 满频发布徒增负载并加剧
+    # Humble 停机竞态: 独立封顶 50Hz, 不超过主频 (低频机型按自身 update_rate_hz 走)。
+    jsb_rate = max(1, min(50, int(runtime['update_rate_hz'])))
+    controllers = {'/**': {'ros__parameters': {}}, 'controller_manager': {'ros__parameters': manager},
+                   'joint_state_broadcaster': {'ros__parameters': {'update_rate': jsb_rate}}}
     claimed = set()
     owned = {}
     for host, config in hosts.items():

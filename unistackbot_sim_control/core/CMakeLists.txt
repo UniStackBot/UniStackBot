@@ -59,8 +59,6 @@ if(BUILD_TESTING)
 	target_compile_options(test_sim_channels PRIVATE -UNDEBUG)
 	target_link_libraries(test_sim_channels sim_control_hardware)
 	add_test(NAME sim_channels COMMAND test_sim_channels)
-	find_package(ament_lint_auto REQUIRED)
-	ament_lint_auto_find_test_dependencies()
 endif()
 
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)

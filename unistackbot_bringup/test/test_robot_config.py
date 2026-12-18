@@ -149,6 +149,12 @@ class RobotConfigTest(unittest.TestCase):
                             self.assertEqual(params['algorithm'], 'external_algorithm_adapter'
                                              if external else 'joint_position_adapter')
 
+    def test_joint_state_broadcaster_rate(self):
+        cfg = load_robot(self.share, robot='piper')
+        self.assertEqual(cfg.controllers['joint_state_broadcaster']['ros__parameters']['update_rate'], 50)
+        cfg = load_robot(self.share, robot='piper', overlay=self.site(runtime=dict(update_rate_hz=20)))
+        self.assertEqual(cfg.controllers['joint_state_broadcaster']['ros__parameters']['update_rate'], 20)
+
     def test_external_paths_and_precedence(self):
         self.spec['robot'] = 'custom'
         self.spec['runtime'].update(default_backend='gz', state_publish_rate_hz=87)
