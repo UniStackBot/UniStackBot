@@ -224,7 +224,7 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 		return CallbackReturn::ERROR;
 	}
 	const auto & cfg = topology.config;
-	double timeout = bus == "udp" ? 1.5 * std::max(0.5, cfg.board_feedback_timeout_s) : std::max(0.2, 2.0 * cfg.stale_cycles / cfg.rate_hz);
+	double timeout = cfg.feedback_timeout_s > 0.0 ? 1.5 * std::max(0.5, cfg.feedback_timeout_s) : std::max(0.2, 2.0 * cfg.stale_cycles / cfg.rate_hz);
 	if (!readNumber(params, "feedback_timeout_s", timeout) || !(timeout > 0 && timeout * 1e9 < 0x1p64))
 	{
 		return CallbackReturn::ERROR;

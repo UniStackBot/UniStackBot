@@ -619,7 +619,8 @@ void checkInventory()
 	std::string error;
 	assert(configureUdpBoard(raw, out, error));
 	assert(out.config.nodes.size() == 26 && out.logical_to_physical.size() == 14);
-	assert(out.config.board_ctrl_word[0] == 4 && out.config.board_feedback_timeout_s == .25);
+	const auto * board = unistackbot_udp_board::findUdpBoardConfig(out.config);
+	assert(board && board->ctrl_words[0] == 4 && board->feedback_timeout_s == .25 && out.config.feedback_timeout_s == .25);
 	assert(out.disabled_policy[0] == DisabledHoldPolicy::kHoldPosition);
 	assert(out.disabled_policy[25] == DisabledHoldPolicy::kStop);
 	for (int i = 0; i < 14; ++i)
