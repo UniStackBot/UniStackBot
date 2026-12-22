@@ -496,7 +496,7 @@ hardware_interface::CallbackReturn RobotSystem::on_deactivate(const rclcpp_lifec
 	// ros2_control deactivate 本义即"停止控制", 这是正确的安全默认。
 	if (master_)
 	{
-		const auto t = master_->timing_stats();
+		const auto t = master_->timingStats();
 		ULOG_INFO(
 			"bus_timing bus=%s tx_cycles=%llu period_p99_us=%.3f jitter_max_us=%.3f "
 			"cmd_wait_count=%llu cmd_wait_mean_us=%.3f cmd_wait_p99_us=%.3f cmd_wait_max_us=%.3f "
@@ -603,7 +603,7 @@ hardware_interface::return_type RobotSystem::read(const rclcpp::Time &, const rc
 		bus_state_value_ = static_cast<double>(master_->state());
 	}
 	// Sensor updates can arrive between joint snapshots.
-	if (master_ && !sensors_.empty() && master_->take_sensors(sensor_snap_))
+	if (master_ && !sensors_.empty() && master_->takeSensors(sensor_snap_))
 	{
 		for (std::size_t k = 0; k < sensors_.size(); ++k)
 		{
@@ -619,7 +619,7 @@ hardware_interface::return_type RobotSystem::read(const rclcpp::Time &, const rc
 			sensor_valid_[k] = 1.0;
 		}
 	}
-	if (master_ && master_->take_state(snap_))
+	if (master_ && master_->takeState(snap_))
 	{
 		for (std::size_t i = 0; i < joint_names_.size() && i < snap_.size(); ++i)
 		{
@@ -638,9 +638,9 @@ hardware_interface::return_type RobotSystem::read(const rclcpp::Time &, const rc
 			last_valid_ns_[i] = now;
 			valid_[i] = 1.0;
 			stamp_[i] = unistackbot_common::encodeUint64(snap_[i].stamp_ns);
-			state_pos_[i] = snap_[i].fb.position;
-			state_vel_[i] = snap_[i].fb.speed;
-			state_eff_[i] = snap_[i].fb.tau;
+			state_pos_[i] = snap_[i].feedback.position;
+			state_vel_[i] = snap_[i].feedback.speed;
+			state_eff_[i] = snap_[i].feedback.tau;
 			anchor_ok_[i] = true;
 			// A批 R1: 首份有效快照播种命令锚点 = 实测位——控制器接管前, write() 发的
 			// 是"保持当前位"而非默认零目标 (非零初始姿态/腰高不回零; 重 configure 后重播)
@@ -732,7 +732,7 @@ hardware_interface::return_type RobotSystem::write(const rclcpp::Time &, const r
 			cmd.kd = default_kd_[i];
 		}
 	}
-	master_->publish_cmd(cmd_tx_);
+	master_->publishCommand(cmd_tx_);
 	return hardware_interface::return_type::OK;
 }
 

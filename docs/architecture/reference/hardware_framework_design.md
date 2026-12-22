@@ -56,11 +56,11 @@ controller_manager(500Hz~1kHz,RT 化,FIFO 80 / 专用核)
 |---|---|
 | 进程 | 单进程(插件、CM、主站线程同住);`mlockall` 一次全员受益 |
 | **形态决策(2026-09-07 定稿,用户拍板,经公正审核)** | **主形态 B · 双线程**:线程1 = 总线+CiA402(FIFO 90/核A:收帧→解码→state_ex.publish→`out=cia402.step(sw, cmd_ex.take())`→急停旗直查→发帧→尾部复制进环形缓冲);线程2 = CM(FIFO 85/核B:read 取 state_ex、write 发 cmd_ex)。**交互仅两条通道**(state_ex/cmd_ex),v3 语义由线程1 的 step() 兑现。**审核后的诚实定位**:A 合并(市面主流)在延迟(0跳)/时序简单/排查面上胜,B 在 **RT 安全的结构强制**(read/write 物理上只有换缓冲,多协议后端想阻塞都没地方——对多主站矩阵的关键属性)/异构速率解耦/迁移成本(保现有代码)/可测性(fake 双向)上胜——**B = 用一格性能买结构强制与迁移经济,不是更先进**。B 成立的两个硬义务:①敲门级联必须兑现(1kHz 时,自由跑双线程=相位抽奖);②两条通道看门狗必须落码。**重审触发条件**:CAN 后端退场+单一 EC 总线+协议复用需求消失 → 回 A(step() 对象原样搬,不亏) |
-| CiA402 协议线程 | **电机状态机唯一归属 + 复制者职责**:每拍完整闭环 = 消费状态快照(statusword)+ **消费控制值(cmd_ex,经状态机之手)** → 状态流转(使能链/故障/恢复/组语义)→ **颁布完整当拍输出** `DriveOutput{controlword, cmd_valid, cmd[]}` 经 ctrl_ex 下发。控制值**只在 OP_EN 且流转稳定时才获得 cmd_valid=true**——"经状态流转才能下发控制值"是构造性语义(值在状态机内才出生),非出口检查。**接口预留**:enable/disable(请求队列+状态回读确认)、quick_stop(原子旗)、控制值输入(cmd_ex)、反馈值输出(state_ex,反馈是观测不过状态机——有意的不对称)。尾部兼任复制者(快照推环形缓冲,RT 域仅三线程,IgH 禁止兼任);1kHz;FIFO 85,核 B(与 A 同簇) |
+| CiA402 协议线程 | **电机状态机唯一归属 + 复制者职责**:每拍完整闭环 = 消费状态快照(statusword)+ **消费控制值(cmd_ex,经状态机之手)** → 状态流转(使能链/故障/恢复/组语义)→ **颁布完整当拍输出** `DriveOutput{controlword, cmd_valid, cmd[]}` 经 ctrl_ex 下发。控制值**只在 OP_EN 且流转稳定时才获得 cmd_valid=true**——"经状态流转才能下发控制值"是构造性语义(值在状态机内才出生),非出口检查。**接口预留**:enable/disable(请求队列+状态回读确认)、quickStop(原子旗)、控制值输入(cmd_ex)、反馈值输出(state_ex,反馈是观测不过状态机——有意的不对称)。尾部兼任复制者(快照推环形缓冲,RT 域仅三线程,IgH 禁止兼任);1kHz;FIFO 85,核 B(与 A 同簇) |
 | **四层门卫结构** | 0=驱动器硬件(CiA402 语义:非 OP_EN 不执行,最终屏障)→ 1=EC 链路层(总线线程)→ 2=电机状态层(协议线程,门卫判定)→ 3=出口执行(总线线程)。软件门卫是纵深防御(不放垃圾/保持锚定),不是第一道防线——**故门卫判定滞后 1~2 拍可接受** |
 | **线程交互规格(6 通道 + 级联, 讨论定稿)** | ①state_ex:IgH→CiA402+CM(双读者)②ctrl_ex{cw,cmd_valid,cmd}:CiA402→IgH(完整当拍输出)③cmd_ex:CM→CiA402(控制值经状态机之手)④quick_stop 原子旗:双源→IgH ⑤ingress:非RT→CM ⑥环形缓冲:CiA402 尾部→非RT。**CiA402 与 CM 无直接对话,IgH 是枢纽;控制值流经状态机才出生(v3 语义,用户模型)**。时钟定稿:**敲门级联**——IgH 收发完🔔CiA402,流转完🔔CM,流水线一拍走完,命令年龄恒定 1 拍+ε(自由跑的相位抽奖/骑墙点全部消失;前提=三线程计算和<1 拍,1kHz 余量充足;CM 等铃即原敲门制设计兑现;铃链活性由看门狗链兜底)。前提:优先级 IgH 90>85>80 天然匹配级联 |
 | **看门狗链** | 每个生产者被其消费者监视:非RT 被 CM 盯(超时 hold+OTG)、CM 被 IgH 盯(cmd_ex 经状态机中继,陈旧→急停)、CiA402 被 IgH 盯(ctrl_ex 陈旧→急停)、IgH 被链路 watchdog+驱动器看门狗兜底——**整链无无人监视的生产者**。启动:级联使顺序天然确定(IgH 先起,铃链依次唤醒;gate 关闭期输出 hold) |
-| **急停旁路(硬规则)** | quick_stop 为原子旗,IgH 线程每拍直查直发(cw=0x02);**双源置旗权**:总线层故障(IgH 自查)与电机层故障(协议线程),殊途同归于出口,≤1 拍生效,不依赖任何线程调度 |
+| **急停旁路(硬规则)** | quickStop 为原子旗,IgH 线程每拍直查直发(cw=0x02);**双源置旗权**:总线层故障(IgH 自查)与电机层故障(协议线程),殊途同归于出口,≤1 拍生效,不依赖任何线程调度 |
 | CM update 线程 | SCHED_FIFO 80,专用核 C;Humble 无优先级参数,**事后 RT 化**(/proc 扫线程名或 chrt 脚本),靠周期遥测验收 |
 | 其余线程 | SCHED_OTHER,家务核;**禁止全进程 FIFO**(DDS 线程做 IO + FIFO = 系统卡死配方) |
 | 主站线程寿命 | 与 CM 生命周期解耦:CM 进 ERROR 它继续活着维持安全态 |
@@ -85,7 +85,7 @@ controller_manager(500Hz~1kHz,RT 化,FIFO 80 / 专用核)
 bool       request(GroupTarget);     // 设目标,按 CiA402 转移图逐拍推进
 GroupState state() const;            // 聚合状态(全组最低)
 uint32_t   fault_axis_mask() const;  // 哪根轴 FAULT + 故障码
-void       quick_stop();             // 无锁置位,下一拍生效(≤1ms 确定)
+void       quickStop();             // 无锁置位,下一拍生效(≤1ms 确定)
 bool       wait_state(GroupState, timeout);  // 仅非实时回调用
 ```
 
@@ -109,7 +109,7 @@ IgH 出口(纯搬运):o = ctrl_ex.take();
                   if (quick_stop_flag) o.controlword = 0x02;   // 唯一本地覆盖(链路层故障)
 ```
 
-不变量(v3):G1 控制值到达总线 ⇔ 状态机流转至 OP_EN 且稳定(cmd_valid=true)——**许可位与值绑定同消息,无版本错配缝隙**;G2 cmd_valid=false 时 IgH 输出 hold(锚定),绝不 0/陈旧;G3 急停双源:链路层故障 IgH 本地覆盖(等不及状态机),电机层故障由状态机经 controlword 正常颁布;G4 状态认知同拍(值与判定同源,无滞后问题)。代价:命令年龄 +1 跳(自由跑最坏 3~4 拍,500Hz 位置模式无害)。接口预留:enable/disable(请求队列+状态回读)、quick_stop(原子旗)、控制值输入(cmd_ex 只被状态机消费)、反馈值输出(state_ex 直达 CM——反馈是观测,有意不过状态机)。
+不变量(v3):G1 控制值到达总线 ⇔ 状态机流转至 OP_EN 且稳定(cmd_valid=true)——**许可位与值绑定同消息,无版本错配缝隙**;G2 cmd_valid=false 时 IgH 输出 hold(锚定),绝不 0/陈旧;G3 急停双源:链路层故障 IgH 本地覆盖(等不及状态机),电机层故障由状态机经 controlword 正常颁布;G4 状态认知同拍(值与判定同源,无滞后问题)。代价:命令年龄 +1 跳(自由跑最坏 3~4 拍,500Hz 位置模式无害)。接口预留:enable/disable(请求队列+状态回读)、quickStop(原子旗)、控制值输入(cmd_ex 只被状态机消费)、反馈值输出(state_ex 直达 CM——反馈是观测,有意不过状态机)。
 - 硬件激活语义:**JSB 常驻 active**(占用状态接口)防止换控制器时硬件 deactivate 掉使能;
 - statusword 用位掩码解码(如 `&0x6F` 比对 0x21/0x23/0x27),禁止整字比较;
 - 0x6060 模式先于使能配置并回读确认。
@@ -140,14 +140,14 @@ CM 掉拍/写停止 → 主站 seq 看门狗 → QUICK_STOP(0x02)
 **所有主站共享的契约**(后端必须实现):
 - RobotStateSnapshot 交换(覆盖写+取最新)+ seq;
 - 语义状态机词汇(协议中立):READY / ENABLED / QUICK_STOP / FAULT —— CiA402 是 CoE 侧的映射,Piper CAN 协议是另一套映射,各后端负责翻译;
-- 插件侧同一套接口:request / state / quick_stop / wait_state;
+- 插件侧同一套接口:request / state / quickStop / wait_state;
 - seq 看门狗与安全态职责。
 
 **各后端自持**:协议编解码、状态机映射、速率、参数、部署依赖。
 
 **形态 B 的红利(2026-09-07)**:线程1 = 可替换槽位——骨架(生命周期/FIFO/state_ex+cmd_ex/step()权威/看门狗对/急停旗/能力声明/fake 可替换)协议无关写一次,CAN FD 后端=同骨架换内芯。三个 CAN 特有差异:①确定性来源不同(EC 调度制 vs CAN 仲裁制,1kHz 靠负载预算不靠配置,发帧策略:命令事件驱动+反馈轮询);②看门狗自己造(CAN 无 WKC,心跳超时检测 + 驱动器侧失能保护 = P2 落实);③时间戳降级(DC 采样级→收帧级,延迟档案 CAN 项更宽,训练侧引用)。
 
-**统一总线接口(master.hpp)契约五要素(2026-09-07 讨论定稿)**:①生命周期 start/stop + `state()` 健康出口(插件据此映射 ros2_control ERROR),调度参数(核/优先级/周期)配置化;②语义状态词汇中立 + 能力声明(窄核心);③**快照语义为接口、双缓冲为内部实现**——`take_state()/publish_cmd()` 类型化,契约类型定义在总线抽象之外,SpLatest 可升级不破接口;④安全面统一:quick_stop 原子旗 + fault 查询跨后端同形;⑤零协议类型泄漏(P8)。三陷阱:最小公分母化(解药=能力声明)、协议词汇泄漏(解药=中立词汇)、一接口多路复用(解药=每总线一实例,CM 聚合)。**验收:fake master 是接口的第一个实现**——不带协议知识能实现完整,接口才算干净(P14/fake 先行)。
+**统一总线接口(master.hpp)契约五要素(2026-09-07 讨论定稿)**:①生命周期 start/stop + `state()` 健康出口(插件据此映射 ros2_control ERROR),调度参数(核/优先级/周期)配置化;②语义状态词汇中立 + 能力声明(窄核心);③**快照语义为接口、双缓冲为内部实现**——`takeState()/publishCommand()` 类型化,契约类型定义在总线抽象之外,SpLatest 可升级不破接口;④安全面统一:quickStop 原子旗 + fault 查询跨后端同形;⑤零协议类型泄漏(P8)。三陷阱:最小公分母化(解药=能力声明)、协议词汇泄漏(解药=中立词汇)、一接口多路复用(解药=每总线一实例,CM 聚合)。**验收:fake master 是接口的第一个实现**——不带协议知识能实现完整,接口才算干净(P14/fake 先行)。
 > **③ 的落地修订 (2026-09-17, 用户裁决)**: 契约类型已落地为 `unistackbot_interface` 的 **RobotFeedback/RobotCommand**(原草拟名 RobotStateSnapshot/JointCmd 弃用), 含冗余偏好/MIT 模式/分层结果码; 命名与分层均经用户逐轮裁决, 详见 unistackbot_interface/README.md。本文早期草拟名以落地为准。
 
 **EtherCAT 错误面(八类,协议原生)**:WKC 每拍每从站归因 / 断链拓扑定位到段 / AL 状态码 / ESC 端口计数器(EMI+段定位)/ SM watchdog(P2 原生)/ DC 偏差 / 自锅 / mailbox abort;处理分级与 CAN 同构;双平台错误面测绘为装机自检。**完整设计独立成文:`docs/bus/ethercat_master_design.md`**(与 socketcan_master_design.md 平行,共享 master.hpp/协议层/三通道结构)。能力声明的差异(WKC/DC/拓扑定位 vs 心跳/无DC/收帧级ts)是两种总线真实能力的镜子,不是谦虚。

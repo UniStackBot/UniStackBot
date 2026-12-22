@@ -147,7 +147,7 @@ observation_bindings:
   interface: [angular_velocity.x, angular_velocity.z]
 ```
 
-`RobotSystem` 自动导出每个传感器的 `feedback_valid` 和 `feedback_stamp_hi`、`feedback_stamp_lo`，可直接使用 `health_source_mode: strict`。主站从 `MasterConfig.sensors` 读取顺序与参数，在 `take_sensors()` 中就地填充预分配的快照。没有更新时返回 false，检测到失鲜时必须发布 valid=false 的新帧。默认实现不产生数据，接入实物仍需相应主站实现采集。
+`RobotSystem` 自动导出每个传感器的 `feedback_valid` 和 `feedback_stamp_hi`、`feedback_stamp_lo`，可直接使用 `health_source_mode: strict`。主站从 `MasterConfig.sensors` 读取顺序与参数，在 `takeSensors()` 中就地填充预分配的快照。没有更新时返回 false，检测到失鲜时必须发布 valid=false 的新帧。默认实现不产生数据，接入实物仍需相应主站实现采集。
 
 ## 用本机 UDP 环回检查 real 后端
 

@@ -164,10 +164,10 @@ unistackbot_hardware/        ★真机域容器 (仿 sim_control 先例: 目录�
 
 **最小接口集（MasterBase 后经 SDO 类别纠偏扩为 8 方法, 全栈 ~16）**:
 
-- `MasterBase`（8）: start/stop · publish_cmd/take_state（**周期交换 PDO 形**, RT）·
-  read_param/write_param（**慢通道事务 SDO 形**, 2026-09-24 用户纠偏补类别——参数/对象
+- `MasterBase`（8）: start/stop · publishCommand/takeState（**周期交换 PDO 形**, RT）·
+  readParameter/writeParameter（**慢通道事务 SDO 形**, 2026-09-24 用户纠偏补类别——参数/对象
   读写带超时、非 RT 上下文专用、无能力协议返 kUnsupported; "④慢通道 mailbox"的父类投影）·
-  quick_stop · state()→粗态（无细分格）——交互类别 = 周期交换 + 事务访问 + 即发命令
+  quickStop · state()→粗态（无细分格）——交互类别 = 周期交换 + 事务访问 + 即发命令
 - `ProtocolCore`（4）: encode · decode · map_state→粗态 · framespec（帧头/定长/CRC 位置）
 - `IoTransport`（3）: read/write/close（全非阻塞, open 走构造）
 - `Framer`（1）: push(bytes)→[帧]（定长+帧头+CRC+坏帧重同步）
@@ -184,7 +184,7 @@ Framer 长度域·静默间隔模式（等 Dynamixel/Modbus 类）/ 调度分组
 +旧测试全绿）; ③延后项归宿已在 §2.1 图纸上（加=填空, 非重构）。
 
 **切片 1 完成定义（R1-7A, 全零硬件）**: ①unitree_im codec+golden frames 对拍厂商 CRC
-②FakeTransport+假从站→帧泵+四态机全链（使能即锁定/quick_stop/追帧跳过）
+②FakeTransport+假从站→帧泵+四态机全链（使能即锁定/quickStop/追帧跳过）
 ③TermiosTransport+本机回环 ④MasterBase+SystemInterface 接 ros2_control（chain:=real
 能起）。四步走完, 真机到货只剩上机清单+点火。
 
@@ -220,7 +220,7 @@ unitree_im 预留 MotorType 枚举位(6014 起步同族扩展); 泵内部吸收 
 **三骨架**（`unistackbot_hardware/` 三目录，设计各成文）：串口骨架五件套
 （transport/framer/pump/scheduler/health）+ `protocols/` 内芯；CAN/EC 结构平行。
 **契约**：master.hpp 五要素（生命周期+健康出口/中立词汇+能力声明/快照接口
-RobotFeedback·RobotCommand/quick_stop 统一面/零协议类型泄漏）。
+RobotFeedback·RobotCommand/quickStop 统一面/零协议类型泄漏）。
 
 **帧泵模型**（串口实例化，机理通用）：周期拍内 = 取最新命令 → 编码 → 单帧单 write
 （绝不合并——USB 会拼帧 → 线上背靠背碰撞）→ 非阻塞排干读 → framer → 分发 → 快照发布。
@@ -297,7 +297,7 @@ JS 整体退位导致对侧失管）。**镜像在基座摆放**（右臂基座 
   SM watchdog / CAN 驱动器失能。崩溃语义天然：进程死 → 帧停 → 看门狗跳。
 - **使能即锁定**：随使能发实测位姿+kp，消灭零力矩窗口（重力掉臂）；使能序列失败
   → 回滚全体 stop（半使能不可接受）；过流/过热不自动 clear（防复撞）。
-- **广播急停**（ID15 同类）：quick_stop 原子旗每拍直查，机器人级急停 = 各段旗标
+- **广播急停**（ID15 同类）：quickStop 原子旗每拍直查，机器人级急停 = 各段旗标
   各自广播本段。
 - **看门狗链**：整链无无人监视的生产者（非RT←CM←泵←固件看门狗）；**反馈盲区冻结**
   （单节点 stale→冻结保持位，过半→广播停——kp/kd 锁定不需要 host 反馈，冻结安全）。
