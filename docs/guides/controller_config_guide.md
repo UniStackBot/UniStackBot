@@ -87,7 +87,7 @@ limits:
 |board_layout_file|UDP 可选路径或 package URI|解析为绝对路径，板卡装配器校验物理库存与逻辑槽位|
 |export_bus_state|布尔，默认 false|RobotSystem 的总线状态接口|
 
-现有 UDP 专用装配器使用自身的调度默认值。通用 scheduling、baudrate 和 stale_cycles 不应用于调整 UDP 泵，UDP 失鲜使用 feedback_timeout_s。多条同类型总线开启 export_bus_state 前请核对状态资源命名，因为驱动按 backend 键导出。
+现有 UDP 专用装配器使用自身的调度默认值。通用 scheduling、baudrate 和 stale_cycles 不应用于调整 UDP 泵，UDP 失鲜使用 feedback_timeout_s。开启 `export_bus_state` 后，状态资源以 `<ros2_control name>` 为前缀。对 `hardware/2` 自动生成的真机描述，前缀就是 `buses` 中的实例名。实例名为空时回退到后端键。
 
 ### 模板、增益与物理拓扑
 

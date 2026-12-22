@@ -8,7 +8,7 @@
 - 每行 receive_stamp.ns 与兼容字段 stamp_ns 相等。CAN-FD、串口、UDP 记录合格反馈的本机接收时刻，Mock 保存生成模拟反馈时的单调时刻。无设备时钟时 sample_stamp 固定为设备域、0 ns、无效。插件可通过 StateView 的 clockDomain()、receiveTimestamp(i)、sampleTimestamp(i) 查询。
 - strict 为每个关节或传感器认领 `feedback_valid`、`feedback_stamp_hi`、`feedback_stamp_lo`。旧 XML 的单值秒接口须拆成两个接口。两段各承载 32 位无符号整数，纳秒值为 `(uint64_t(hi) << 32) | uint64_t(lo)`。调用 time_codec/stamp_codec.hpp 的 decodeUint64 校验，任一段非有限、负数、非整数或超过 4294967295 时该行无效。失鲜时保留历史数值和接收时间供诊断。
 - derived_from_host_clock 在启用 use_sim_time 时采用控制周期的仿真时间，否则取 steady_clock。仿真时间不能直接与本机单调的 T2、T3 做延迟差分。
-- 每个节点的 sequence 随合格解码递增。开启 export_bus_state 后，RobotSystem 在总线名下额外提供 bus_clock_domain 和 bus_feedback_seq_hi/lo。序号取本次启动以来最大的节点反馈序号，便于观察总线进度，不能证明所有节点都新鲜。
+- 每个节点的 sequence 随合格解码递增。开启 export_bus_state 后，RobotSystem 在 `<ros2_control name>` 下额外提供 `bus_clock_domain` 和 `bus_feedback_seq_hi/lo`。实例名为空时回退到总线后端键。序号取本次启动以来最大的节点反馈序号，便于观察总线进度，不能证明所有节点都新鲜。
 
 ### 总线命令时限
 

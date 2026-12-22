@@ -20,6 +20,11 @@ public:
 	{
 		config = cfg;
 		node_count_ = cfg.nodes.size();
+		last_gpio_cmd.resize(cfg.gpios.size());
+		for (std::size_t index = 0; index < cfg.gpios.size(); ++index)
+		{
+			last_gpio_cmd[index].values.resize(cfg.gpios[index].command_interfaces.size());
+		}
 		return true;
 	}
 	void stop() override
@@ -70,6 +75,48 @@ public:
 		}
 		sensor_pending = false;
 		return true;
+	}
+	unistackbot_bus::BusHealthSnapshot bus_health{};
+	std::vector<unistackbot_bus::GpioSnapshot> gpio_feed;
+	bool gpio_pending = false;
+	std::vector<unistackbot_bus::GpioCommand> last_gpio_cmd;
+	std::size_t gpio_publish_count = 0;
+
+	[[nodiscard]] unistackbot_bus::BusHealthSnapshot busHealth() const override
+	{
+		return bus_health;
+	}
+	[[nodiscard]] bool takeGpio(std::vector<unistackbot_bus::GpioSnapshot> & out) override
+	{
+		if (!gpio_pending || gpio_feed.size() != out.size())
+		{
+			return false;
+		}
+		for (std::size_t index = 0; index < out.size(); ++index)
+		{
+			auto & destination = out[index];
+			const auto & source = gpio_feed[index];
+			if (source.values.size() > destination.values.capacity())
+			{
+				return false;
+			}
+			// Shrink without reallocating to model a malformed driver snapshot in tests.
+			destination.values.resize(source.values.size());
+			std::copy(source.values.begin(), source.values.end(), destination.values.begin());
+			destination.valid = source.valid;
+			destination.stamp_ns = source.stamp_ns;
+			destination.sequence = source.sequence;
+		}
+		gpio_pending = false;
+		return true;
+	}
+	void publishGpio(const std::vector<unistackbot_bus::GpioCommand> & commands) override
+	{
+		for (std::size_t index = 0; index < commands.size(); ++index)
+		{
+			std::copy(commands[index].values.begin(), commands[index].values.end(), last_gpio_cmd[index].values.begin());
+		}
+		++gpio_publish_count;
 	}
 	void quickStop() override
 	{

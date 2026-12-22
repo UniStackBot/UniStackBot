@@ -46,6 +46,11 @@ void RobotSystem::registerKnownBuses()
 
 namespace
 {
+bool isPeripheralHealthInterface(const std::string & name)
+{
+	return name == "feedback_valid" || name == "feedback_stamp_hi" || name == "feedback_stamp_lo";
+}
+
 bool readNumber(const std::unordered_map<std::string, std::string> & params, const char * key, double & value)
 {
 	const auto it = params.find(key);
@@ -83,6 +88,7 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 		return hardware_interface::CallbackReturn::ERROR;
 	}
 	bus_name_ = it->second;
+	bus_resource_ = !info_.name.empty() ? info_.name : bus_name_;
 	const auto & bus = bus_name_;
 	const auto flag = params.find("export_bus_state");
 	if (flag != params.end() && flag->second != "true" && flag->second != "false")
@@ -135,21 +141,21 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 	}
 	for (const auto & sensor : info_.sensors)
 	{
-		if (sensor.name.empty() || !names.insert(sensor.name).second)
+		if (sensor.name.empty() || !names.insert(sensor.name).second || (export_bus_state_ && sensor.name == bus_resource_))
 		{
-			ULOG_ERROR("robot_system: empty or duplicate sensor name '%s'", sensor.name.c_str());
+			ULOG_ERROR("robot_system: empty or conflicting sensor name '%s'", sensor.name.c_str());
 			return CallbackReturn::ERROR;
 		}
 		RawSensorSpec spec{sensor.name, {}, sensor.parameters};
 		for (const auto & iface : sensor.state_interfaces)
 		{
 			const auto & name = iface.name;
-			if (name == "feedback_valid" || name == "feedback_stamp_hi" || name == "feedback_stamp_lo")
+			if (isPeripheralHealthInterface(name))
 			{
 				continue;
 			}
 			auto & channels = spec.state_interfaces;
-			if (name.empty() || std::find(channels.begin(), channels.end(), name) != channels.end() || (export_bus_state_ && sensor.name == bus && name == "bus_state"))
+			if (name.empty() || std::find(channels.begin(), channels.end(), name) != channels.end())
 			{
 				ULOG_ERROR("robot_system: invalid sensor interface %s/%s", sensor.name.c_str(), name.c_str());
 				return CallbackReturn::ERROR;
@@ -162,6 +168,46 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 			return CallbackReturn::ERROR;
 		}
 		raw.sensors.push_back(std::move(spec));
+	}
+
+	for (const auto & gpio : info_.gpios)
+	{
+		if (gpio.name.empty() || !names.insert(gpio.name).second || (export_bus_state_ && gpio.name == bus_resource_))
+		{
+			ULOG_ERROR("robot_system: empty or conflicting GPIO name '%s'", gpio.name.c_str());
+			return CallbackReturn::ERROR;
+		}
+		RawGpioSpec spec{gpio.name, {}, {}, gpio.parameters};
+		for (const auto & iface : gpio.state_interfaces)
+		{
+			if (isPeripheralHealthInterface(iface.name))
+			{
+				continue;
+			}
+			auto & channels = spec.state_interfaces;
+			if (iface.name.empty() || std::find(channels.begin(), channels.end(), iface.name) != channels.end())
+			{
+				ULOG_ERROR("robot_system: invalid GPIO state interface %s/%s", gpio.name.c_str(), iface.name.c_str());
+				return CallbackReturn::ERROR;
+			}
+			channels.push_back(iface.name);
+		}
+		for (const auto & iface : gpio.command_interfaces)
+		{
+			auto & channels = spec.command_interfaces;
+			if (iface.name.empty() || isPeripheralHealthInterface(iface.name) || std::find(channels.begin(), channels.end(), iface.name) != channels.end())
+			{
+				ULOG_ERROR("robot_system: invalid GPIO command interface %s/%s", gpio.name.c_str(), iface.name.c_str());
+				return CallbackReturn::ERROR;
+			}
+			channels.push_back(iface.name);
+		}
+		if (spec.state_interfaces.empty() && spec.command_interfaces.empty())
+		{
+			ULOG_ERROR("robot_system: GPIO '%s' has no data interfaces", gpio.name.c_str());
+			return CallbackReturn::ERROR;
+		}
+		raw.gpios.push_back(std::move(spec));
 	}
 
 	registerKnownBuses();
@@ -394,6 +440,26 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 		sensor_snap_[k].values.assign(width, 0.0);
 		sensor_values_[k].assign(width, 0.0);
 	}
+	gpios_ = std::move(raw.gpios);
+	gpio_snap_.assign(gpios_.size(), GpioSnapshot{});
+	gpio_cmd_.assign(gpios_.size(), GpioCommand{});
+	gpio_state_values_.resize(gpios_.size());
+	gpio_cmd_values_.resize(gpios_.size());
+	gpio_last_finite_cmd_.resize(gpios_.size());
+	gpio_valid_.assign(gpios_.size(), 0.0);
+	gpio_stamp_.assign(gpios_.size(), {});
+	gpio_last_valid_ns_.assign(gpios_.size(), 0);
+	for (std::size_t index = 0; index < gpios_.size(); ++index)
+	{
+		const auto read_width = gpios_[index].state_interfaces.size();
+		const auto write_width = gpios_[index].command_interfaces.size();
+		gpio_snap_[index].values.assign(read_width, 0.0);
+		gpio_state_values_[index].assign(read_width, 0.0);
+		gpio_cmd_[index].values.assign(write_width, 0.0);
+		gpio_cmd_values_[index].assign(write_width, 0.0);
+		gpio_last_finite_cmd_[index].assign(write_width, 0.0);
+	}
+
 	valid_.assign(n, 0.0);
 	stamp_.assign(n, {});
 	master_ = unistackbot_bus::createMaster(bus);
@@ -429,6 +495,26 @@ hardware_interface::CallbackReturn RobotSystem::on_configure(const rclcpp_lifecy
 	bus_state_value_ = 0.0;
 	bus_sequence_ = 0;
 	bus_seq_ = {};
+	bus_health_severity_ = 0;
+	bus_health_category_ = 0;
+	bus_health_raw_code_ = 0;
+	bus_health_error_count_ = {};
+	bus_stop_latched_ = 0;
+	gpio_cmd_errors_ = 0;
+	std::fill(gpio_valid_.begin(), gpio_valid_.end(), 0.0);
+	std::fill(gpio_stamp_.begin(), gpio_stamp_.end(), unistackbot_common::SplitUint64{});
+	std::fill(gpio_last_valid_ns_.begin(), gpio_last_valid_ns_.end(), 0);
+	for (std::size_t index = 0; index < gpios_.size(); ++index)
+	{
+		auto & sample = gpio_snap_[index];
+		sample.valid = false;
+		sample.stamp_ns = 0;
+		sample.sequence = 0;
+		for (auto * values : {&sample.values, &gpio_state_values_[index], &gpio_cmd_[index].values, &gpio_cmd_values_[index], &gpio_last_finite_cmd_[index]})
+		{
+			std::fill(values->begin(), values->end(), 0.0);
+		}
+	}
 	std::fill(last_valid_ns_.begin(), last_valid_ns_.end(), 0);
 	std::fill(sensor_last_valid_ns_.begin(), sensor_last_valid_ns_.end(), 0);
 	for (auto & row : sensor_values_)
@@ -491,6 +577,11 @@ hardware_interface::CallbackReturn RobotSystem::on_deactivate(const rclcpp_lifec
 		ULOG_ERROR("rejected %llu invalid gain commands", static_cast<unsigned long long>(gain_errors_));
 		gain_errors_ = 0;
 	}
+	if (gpio_cmd_errors_)
+	{
+		ULOG_ERROR("rejected %llu non-finite GPIO commands", static_cast<unsigned long long>(gpio_cmd_errors_));
+		gpio_cmd_errors_ = 0;
+	}
 	// 断使能意图 (与 on_activate 的 enable 对称; MasterBase 契约: 泵经安全机守卫下一拍发协议
 	// 断能帧)。语义警示: 断能 = 无保持力, 无刹车关节会掉——
 	// ros2_control deactivate 本义即"停止控制", 这是正确的安全默认。
@@ -504,6 +595,11 @@ hardware_interface::CallbackReturn RobotSystem::on_deactivate(const rclcpp_lifec
 			bus_name_.c_str(), static_cast<unsigned long long>(t.tx_cycles), t.period_p99_ns / 1e3, t.jitter_max_ns / 1e3, static_cast<unsigned long long>(t.cmd_wait_count), t.cmd_wait_mean_ns / 1e3,
 			t.cmd_wait_p99_ns / 1e3, t.cmd_wait_max_ns / 1e3, static_cast<unsigned long long>(t.repeated_cmd_cycles), static_cast<unsigned long long>(t.skipped_cycles),
 			static_cast<unsigned long long>(t.period_target_ns));
+		const auto health = master_->busHealth();
+		ULOG_INFO(
+			"bus_health bus=%s resource=%s severity=%u category=%u raw_code=%u error_count=%llu last_error_ns=%llu stop_latched=%u", bus_name_.c_str(), bus_resource_.c_str(),
+			static_cast<unsigned>(health.severity), static_cast<unsigned>(health.category), static_cast<unsigned>(health.raw_code), static_cast<unsigned long long>(health.error_count),
+			static_cast<unsigned long long>(health.last_error_ns), health.stop_latched ? 1u : 0u);
 		for (const auto id : node_ids_)
 		{
 			master_->disable(id);
@@ -533,10 +629,16 @@ std::vector<hardware_interface::StateInterface> RobotSystem::export_state_interf
 	}
 	if (export_bus_state_)
 	{
-		interfaces.emplace_back(bus_name_, "bus_state", &bus_state_value_);
-		interfaces.emplace_back(bus_name_, "bus_clock_domain", &bus_clock_domain_);
-		interfaces.emplace_back(bus_name_, "bus_feedback_seq_hi", &bus_seq_.hi);
-		interfaces.emplace_back(bus_name_, "bus_feedback_seq_lo", &bus_seq_.lo);
+		interfaces.emplace_back(bus_resource_, "bus_state", &bus_state_value_);
+		interfaces.emplace_back(bus_resource_, "bus_clock_domain", &bus_clock_domain_);
+		interfaces.emplace_back(bus_resource_, "bus_feedback_seq_hi", &bus_seq_.hi);
+		interfaces.emplace_back(bus_resource_, "bus_feedback_seq_lo", &bus_seq_.lo);
+		interfaces.emplace_back(bus_resource_, "bus_health_severity", &bus_health_severity_);
+		interfaces.emplace_back(bus_resource_, "bus_health_category", &bus_health_category_);
+		interfaces.emplace_back(bus_resource_, "bus_health_raw_code", &bus_health_raw_code_);
+		interfaces.emplace_back(bus_resource_, "bus_health_error_count_hi", &bus_health_error_count_.hi);
+		interfaces.emplace_back(bus_resource_, "bus_health_error_count_lo", &bus_health_error_count_.lo);
+		interfaces.emplace_back(bus_resource_, "bus_stop_latched", &bus_stop_latched_);
 	}
 	for (std::size_t k = 0; k < sensors_.size(); ++k)
 	{
@@ -548,6 +650,21 @@ std::vector<hardware_interface::StateInterface> RobotSystem::export_state_interf
 		interfaces.emplace_back(sensor.name, "feedback_valid", &sensor_valid_[k]);
 		interfaces.emplace_back(sensor.name, "feedback_stamp_hi", &sensor_stamp_[k].hi);
 		interfaces.emplace_back(sensor.name, "feedback_stamp_lo", &sensor_stamp_[k].lo);
+	}
+	for (std::size_t index = 0; index < gpios_.size(); ++index)
+	{
+		const auto & gpio = gpios_[index];
+		if (gpio.state_interfaces.empty())
+		{
+			continue;
+		}
+		for (std::size_t channel = 0; channel < gpio.state_interfaces.size(); ++channel)
+		{
+			interfaces.emplace_back(gpio.name, gpio.state_interfaces[channel], &gpio_state_values_[index][channel]);
+		}
+		interfaces.emplace_back(gpio.name, "feedback_valid", &gpio_valid_[index]);
+		interfaces.emplace_back(gpio.name, "feedback_stamp_hi", &gpio_stamp_[index].hi);
+		interfaces.emplace_back(gpio.name, "feedback_stamp_lo", &gpio_stamp_[index].lo);
 	}
 	return interfaces;
 }
@@ -591,6 +708,14 @@ std::vector<hardware_interface::CommandInterface> RobotSystem::export_command_in
 			interfaces.emplace_back(logical_names_[i], channel.name, value);
 		}
 	}
+	for (std::size_t index = 0; index < gpios_.size(); ++index)
+	{
+		const auto & gpio = gpios_[index];
+		for (std::size_t channel = 0; channel < gpio.command_interfaces.size(); ++channel)
+		{
+			interfaces.emplace_back(gpio.name, gpio.command_interfaces[channel], &gpio_cmd_values_[index][channel]);
+		}
+	}
 	return interfaces;
 }
 
@@ -601,6 +726,12 @@ hardware_interface::return_type RobotSystem::read(const rclcpp::Time &, const rc
 	if (export_bus_state_ && master_)
 	{
 		bus_state_value_ = static_cast<double>(master_->state());
+		const auto health = master_->busHealth();
+		bus_health_severity_ = static_cast<double>(health.severity);
+		bus_health_category_ = static_cast<double>(health.category);
+		bus_health_raw_code_ = health.raw_code;
+		bus_health_error_count_ = unistackbot_common::encodeUint64(health.error_count);
+		bus_stop_latched_ = health.stop_latched ? 1.0 : 0.0;
 	}
 	// Sensor updates can arrive between joint snapshots.
 	if (master_ && !sensors_.empty() && master_->takeSensors(sensor_snap_))
@@ -617,6 +748,27 @@ hardware_interface::return_type RobotSystem::read(const rclcpp::Time &, const rc
 			sensor_stamp_[k] = unistackbot_common::encodeUint64(sample.stamp_ns);
 			sensor_last_valid_ns_[k] = now;
 			sensor_valid_[k] = 1.0;
+		}
+	}
+	if (master_ && !gpios_.empty() && master_->takeGpio(gpio_snap_))
+	{
+		for (std::size_t index = 0; index < gpios_.size(); ++index)
+		{
+			auto & values = gpio_state_values_[index];
+			if (values.empty())
+			{
+				continue;
+			}
+			if (index >= gpio_snap_.size() || !gpio_snap_[index].valid || gpio_snap_[index].values.size() != values.size())
+			{
+				gpio_valid_[index] = 0.0;
+				continue;
+			}
+			const auto & sample = gpio_snap_[index];
+			std::copy(sample.values.begin(), sample.values.end(), values.begin());
+			gpio_stamp_[index] = unistackbot_common::encodeUint64(sample.stamp_ns);
+			gpio_last_valid_ns_[index] = now;
+			gpio_valid_[index] = 1.0;
 		}
 	}
 	if (master_ && master_->takeState(snap_))
@@ -673,6 +825,13 @@ hardware_interface::return_type RobotSystem::read(const rclcpp::Time &, const rc
 		if (sensor_last_valid_ns_[k] && now - sensor_last_valid_ns_[k] >= feedback_timeout_ns_)
 		{
 			sensor_valid_[k] = 0;
+		}
+	}
+	for (std::size_t index = 0; index < gpio_valid_.size(); ++index)
+	{
+		if (gpio_last_valid_ns_[index] && now - gpio_last_valid_ns_[index] >= feedback_timeout_ns_)
+		{
+			gpio_valid_[index] = 0.0;
 		}
 	}
 	if (export_bus_state_ && timed_out && !any_fresh && bus_state_value_ != static_cast<double>(unistackbot_statemachine::NeutralState::kFault))
@@ -733,6 +892,28 @@ hardware_interface::return_type RobotSystem::write(const rclcpp::Time &, const r
 		}
 	}
 	master_->publishCommand(cmd_tx_);
+	if (!gpios_.empty())
+	{
+		for (std::size_t index = 0; index < gpios_.size(); ++index)
+		{
+			const auto & values = gpio_cmd_values_[index];
+			for (std::size_t channel = 0; channel < values.size(); ++channel)
+			{
+				auto & last_finite = gpio_last_finite_cmd_[index][channel];
+				if (std::isfinite(values[channel]))
+				{
+					last_finite = values[channel];
+				}
+				else
+				{
+					++gpio_cmd_errors_;
+					ULOG_ERROR_THROTTLE_MS(1000, "non-finite GPIO command on %s/%s: holding last finite value", gpios_[index].name.c_str(), gpios_[index].command_interfaces[channel].c_str());
+				}
+				gpio_cmd_[index].values[channel] = last_finite;
+			}
+		}
+		master_->publishGpio(gpio_cmd_);
+	}
 	return hardware_interface::return_type::OK;
 }
 

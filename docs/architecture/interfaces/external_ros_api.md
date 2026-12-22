@@ -184,14 +184,18 @@ ros2 topic echo /supervisor/alerts --once
 | 6 | HOST_PROTECTION | 故障。宿主保护锁存 |
 | 7 | HOST_SILENT | 故障。最后一帧 anchored 为真且静默超过 `host_silent_timeout_s`，默认 1 秒 |
 | 8 | HOST_FAULT | 故障。controller_state 为 4 |
-| 10 | BUS_TIMEOUT | 降级。已就绪或使能的总线回到 Unknown，或全量失鲜推断 |
-| 11 | BUS_LINK_DOWN | 故障。总线报告 Fault |
+| 10 | BUS_TIMEOUT | 降级。主站报告超时，已就绪或使能的总线回到 Unknown，或全量失鲜推断 |
+| 11 | BUS_LINK_DOWN | 故障。主站报告链路断开，旧接口兼容路径也会用此码表示聚合 Fault |
+| 12 | BUS_PROTOCOL_ERROR | 降级。总线协议、帧或 CRC 异常 |
+| 13 | BUS_TRANSPORT_ERROR | 降级。传输层收发失败 |
+| 14 | BUS_OVERRUN | 降级。总线超拍或队列溢出 |
+| 15 | BUS_FAULT | 故障。严重总线错误无法归入链路断开或超时，或收到非法健康枚举 |
 | 20 | FEEDBACK_INVALID | 故障。资源至少一行观测无效 |
 | 0xFFFE | DOMAIN_STALE | 保留的域静默故障码 |
 
 - **SYSTEM** 每个活跃宿主按 7、5、8、6 的优先顺序只报一个码。尚未发帧或已解除锚定的宿主保留定位并报 0。待命期间收到的广播急停仍由宿主锁存，接管后按实际状态报 5，需执行两步恢复。
 - **DEVICE** 仅汇总当前已锚定的宿主。按 observation_names 合并同名资源，对所有对应 observation_valid 取逻辑与，按资源名排序。
-- **BUS** 在 RobotSystem 的硬件描述中加入 `<param name="export_bus_state">true</param>` 后，标准关节状态广播器会在动态接口中发布 `<bus>/bus_state`。默认关闭。数值跟随 [NeutralState](https://github.com/UniStackBot/unistackbot_hardware/blob/unistackbot_22.04/statemachine/include/unistackbot_statemachine/neutral_state.hpp)，依次为 0 Unknown、1 Ready、2 Enabled、3 QuickStop、4 Fault。没有显式总线接口时，若某活跃宿主的非空观测全部无效，增加 `<controller>:bus` 定位并报 10。单个资源失鲜不会将其他有效资源所在的总线判为超时。
+- **BUS** 在 RobotSystem 的硬件描述中设置 `<param name="export_bus_state">true</param>` 后，关节状态广播器通过 `/dynamic_joint_states` 发布总线行。资源前缀为 `<ros2_control name="...">` 的实例名，实例名为空时回退到 `bus` 工厂键。`bus_state` 表示节点聚合态，依次为 0 Unknown、1 Ready、2 Enabled、3 QuickStop、4 Fault。存在 `bus_health_severity` 时，Supervisor 以总线健康分级和类别为准。总线健康为 `kOk` 时，单电机的聚合 Fault 不会报成链路断开。只有旧 `bus_state` 的发布源沿用原有映射。没有显式总线行时，若某活跃宿主的非空观测全部无效，增加 `<controller>:bus` 并报 10。
 - **整机状态** 有效暂停心跳优先，暂停时发布 PAUSED、各码清零且计数冻结，恢复时重置静默计时起点。尚未收到任何宿主或关节状态时发布 UNKNOWN。其余情况取三域最高严重度，依次为 FAULT、DEGRADED、OK。节点参数 `publish_hz` 默认 50.0，静默按单调时钟计时，消息头使用节点时钟。
 
 [错误码定义](https://github.com/UniStackBot/unistackbot_interfaces/blob/unistackbot_22.04/include/unistackbot_interface/error_codes.hpp) · [整机监控验收](../../../test/e2e/verify_supervisor.sh)
@@ -257,13 +261,36 @@ inline_rt 配置时尝试进程级 mlockall，失败告警并继续。框架只�
 
 插件收到 kStop 后须报告 kStopping / kBraking，稳定后报告 kHolding / kHolding。已静止可直接保持。详见[插件握手表](../../guides/writing_control_algorithm_plugin.md#abi-v6-的输入与实时承诺)。内联模式不支持需要规划账本的命令。
 
+### RobotSystem 总线状态与健康接口
+
+`export_bus_state` 默认关闭。开启后按以下顺序导出，以 `<ros2_control name>` 为资源名。健康字段在配置期归零，并在每次读取时刷新。停用时在 `bus_timing` 后输出 `bus_health`，其中还包含 `last_error_ns`。
+
+| 接口 | 值 |
+|---|---|
+| `bus_state` | 节点聚合态 |
+| `bus_clock_domain` | 本机单调时钟编码 `0.0` |
+| `bus_feedback_seq_hi`、`bus_feedback_seq_lo` | 最大节点反馈序号的高低 32 位 |
+| `bus_health_severity` | `0` 正常，`1` 降级，`2` 故障，`3` 传输致命故障 |
+| `bus_health_category` | `0` 无，`1` 链路，`2` 超时，`3` 协议，`4` 传输，`5` 超拍，`6` 配置 |
+| `bus_health_raw_code` | 最近原生错误码，如 CAN 错误掩码或 Linux errno |
+| `bus_health_error_count_hi`、`bus_health_error_count_lo` | 累计错误数的高低 32 位 |
+| `bus_stop_latched` | 总线停机锁存，`0.0` 或 `1.0` |
+
 ### RobotSystem 非关节传感器
 
 `ros2_control` 中的 `<sensor>` 使用独立于关节的状态接口，不导出命令。传感器名须非空且与全部关节及其他传感器名不同。每个传感器至少包含一个非空且不重复的业务接口。显式声明的健康接口会被过滤并由框架统一追加。
 
-导出顺序为原有关节状态、可选总线状态与时间接口（bus_state、bus_clock_domain、bus_feedback_seq_hi、bus_feedback_seq_lo），再按声明顺序逐个导出传感器的全部业务标量、`<sensor>/feedback_valid`、`<sensor>/feedback_stamp_hi`、`<sensor>/feedback_stamp_lo`。初始值及重新配置后的值为零。
+导出顺序为原有关节状态、可选总线接口，再按声明顺序逐个导出传感器的全部业务标量、`<sensor>/feedback_valid`、`<sensor>/feedback_stamp_hi`、`<sensor>/feedback_stamp_lo`。初始值及重新配置后的值为零。
 
 主站按独立节拍馈送快照。有效帧更新数值与单调接收时间（整数纳秒分高低两段），有效位为 1。失鲜帧仅清零有效位，保留上一有效值和时间戳。无新帧时状态保持。将 `observation_bindings.resource` 与 `interface` 分别设置为传感器名和分量名，strict 模式读取伴生健康接口，宿主通过 ABI v6 的 `interface_name` 区分分量。参见[非关节传感器接入示例](../../guides/sim2real_backend_guide.md#接入非关节传感器)。
+
+### RobotSystem GPIO 外设
+
+`<gpio>` 支持纯输入、纯输出和双向通道。名称须与其他 GPIO、关节和传感器区分，启用总线导出时也须与总线实例名区分。读写各自按声明顺序导出，GPIO 状态排在传感器之后，GPIO 命令排在可运动关节之后。
+
+每组纯输入或双向 GPIO 的业务状态附带 `feedback_valid` 和 `feedback_stamp_hi/lo`，显式声明这些状态名时由框架统一追加。命令接口禁止使用这些健康保留名。无效、错误尺寸或本地超时只撤销有效位，保留上一份有效值和时间戳。非有限命令保持上一有限值，重新配置时归零。
+
+该适配层需要主站实现 GPIO 读写。目前随仓 CAN、串口和 UDP 主站遇到 GPIO 声明会拒绝启动。
 
 ### RT 飞行记录
 

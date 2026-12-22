@@ -6,6 +6,7 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 
 find_package(unistackbot_common REQUIRED)
+find_package(unistackbot_bus REQUIRED)
 find_package(ament_cmake REQUIRED)
 find_package(ament_cmake_python REQUIRED)
 find_package(rclcpp REQUIRED)
@@ -35,7 +36,7 @@ install(TARGETS unistackbot_control_node DESTINATION lib/${PROJECT_NAME})
 
 add_executable(supervisor_node src/supervisor_node.cpp)
 target_compile_features(supervisor_node PUBLIC cxx_std_17)
-target_link_libraries(supervisor_node unistackbot_common::unistackbot_common)
+target_link_libraries(supervisor_node unistackbot_common::unistackbot_common unistackbot_bus::unistackbot_bus)
 target_include_directories(supervisor_node PRIVATE
 	${CMAKE_CURRENT_SOURCE_DIR}/include
 )
@@ -55,5 +56,5 @@ install(PROGRAMS scripts/dump_robot_config.py scripts/chain_clean.sh
 )
 
 ament_export_include_directories(include)
-ament_export_dependencies(control_msgs unistackbot_statemachine unistackbot_common unistackbot_interface unistackbot_sim_control)
+ament_export_dependencies(unistackbot_bus control_msgs unistackbot_statemachine unistackbot_common unistackbot_interface unistackbot_sim_control)
 ament_package()

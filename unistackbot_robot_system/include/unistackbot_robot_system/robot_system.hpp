@@ -60,12 +60,28 @@ private:
 	std::vector<std::vector<double>> sensor_values_;
 	std::vector<double> sensor_valid_;
 	std::vector<unistackbot_common::SplitUint64> sensor_stamp_;
+	std::vector<unistackbot_bus::RawGpioSpec> gpios_;
+	std::vector<unistackbot_bus::GpioSnapshot> gpio_snap_;
+	std::vector<unistackbot_bus::GpioCommand> gpio_cmd_;
+	std::vector<std::vector<double>> gpio_state_values_;
+	std::vector<std::vector<double>> gpio_cmd_values_;
+	std::vector<std::vector<double>> gpio_last_finite_cmd_;
+	std::vector<double> gpio_valid_;
+	std::vector<unistackbot_common::SplitUint64> gpio_stamp_;
+	std::vector<std::uint64_t> gpio_last_valid_ns_;
+	std::uint64_t gpio_cmd_errors_{0};
 	std::string bus_name_;
+	std::string bus_resource_;
 	bool export_bus_state_{false};
 	double bus_state_value_{0.0};
 	double bus_clock_domain_{0.0}; // ClockDomain::kMonotonic
 	std::uint64_t bus_sequence_{0};
 	unistackbot_common::SplitUint64 bus_seq_;
+	double bus_health_severity_{0.0};
+	double bus_health_category_{0.0};
+	double bus_health_raw_code_{0.0};
+	unistackbot_common::SplitUint64 bus_health_error_count_{};
+	double bus_stop_latched_{0.0};
 	double wait_ready_s_{0.0}; // >0: on_activate 等总线 state() 离开 kUnknown + 发使能意图; 0=不等
 	std::vector<unistackbot_protocol::NodeCommand> cmd_tx_;
 	std::vector<double> cmd_pos_;

@@ -2,6 +2,7 @@
 #define UNISTACKBOT_BRINGUP__SUPERVISOR_NODE_HPP_
 
 #include "ulog/ulog.hpp"
+#include "unistackbot_bus/master_base.hpp"
 #include "unistackbot_interface/error_codes.hpp"
 #include "unistackbot_interface/msg/control_state.hpp"
 #include "unistackbot_interface/msg/system_alert.hpp"
@@ -12,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -138,36 +140,112 @@ private:
 		return value;
 	}
 
+	static ErrCode busHealthCode(unistackbot_bus::BusFaultSeverity severity, unistackbot_bus::BusErrorCategory category, bool timed_out)
+	{
+		using unistackbot_bus::BusErrorCategory;
+		using unistackbot_bus::BusFaultSeverity;
+		if (severity == BusFaultSeverity::kOk)
+		{
+			return timed_out ? ErrCode::BUS_TIMEOUT : ErrCode::NONE;
+		}
+		if (category == BusErrorCategory::kLinkDown)
+		{
+			return ErrCode::BUS_LINK_DOWN;
+		}
+		if (category == BusErrorCategory::kTimeout)
+		{
+			return ErrCode::BUS_TIMEOUT;
+		}
+		if (severity == BusFaultSeverity::kDegraded)
+		{
+			switch (category)
+			{
+			case BusErrorCategory::kProtocolError:
+			{
+				return ErrCode::BUS_PROTOCOL_ERROR;
+			}
+			case BusErrorCategory::kTransportError:
+			{
+				return ErrCode::BUS_TRANSPORT_ERROR;
+			}
+			case BusErrorCategory::kOverrun:
+			{
+				return ErrCode::BUS_OVERRUN;
+			}
+			default:
+			{
+				break;
+			}
+			}
+		}
+		return ErrCode::BUS_FAULT;
+	}
+
 	void updateBuses(const Dynamic & frame)
 	{
+		using unistackbot_bus::BusErrorCategory;
+		using unistackbot_bus::BusFaultSeverity;
 		using unistackbot_statemachine::NeutralState;
-		buses_.clear();
-		for (std::size_t i = 0; i < std::min(frame.joint_names.size(), frame.interface_values.size()); ++i)
+		const auto valid_enum = [](double value, double maximum)
 		{
-			const auto & row = frame.interface_values[i];
-			for (std::size_t j = 0; j < std::min(row.interface_names.size(), row.values.size()); ++j)
+			return value >= 0.0 && value <= maximum && std::trunc(value) == value;
+		};
+		buses_.clear();
+		for (std::size_t index = 0; index < std::min(frame.joint_names.size(), frame.interface_values.size()); ++index)
+		{
+			const auto & row = frame.interface_values[index];
+			std::optional<double> state;
+			std::optional<double> severity;
+			std::optional<double> category;
+			for (std::size_t channel = 0; channel < std::min(row.interface_names.size(), row.values.size()); ++channel)
 			{
-				if (row.interface_names[j] != "bus_state")
+				const auto & interface = row.interface_names[channel];
+				const double value = row.values[channel];
+				if (!std::isfinite(value))
 				{
 					continue;
 				}
-				const auto & name = frame.joint_names[i];
-				const double value = row.values[j];
-				if (value == static_cast<double>(NeutralState::kReady) || value == static_cast<double>(NeutralState::kEnabled))
+				if (interface == "bus_state")
 				{
-					ready_.insert(name);
+					state = value;
 				}
-				ErrCode code = ErrCode::NONE;
-				if (value == static_cast<double>(NeutralState::kFault))
+				else if (interface == "bus_health_severity")
+				{
+					severity = value;
+				}
+				else if (interface == "bus_health_category")
+				{
+					category = value;
+				}
+			}
+			if (!state && !severity)
+			{
+				continue;
+			}
+			const auto & name = frame.joint_names[index];
+			if (state == static_cast<double>(NeutralState::kReady) || state == static_cast<double>(NeutralState::kEnabled))
+			{
+				ready_.insert(name);
+			}
+			const bool timed_out = state == static_cast<double>(NeutralState::kUnknown) && ready_.count(name) != 0;
+			if (!severity)
+			{
+				ErrCode code = timed_out ? ErrCode::BUS_TIMEOUT : ErrCode::NONE;
+				if (state == static_cast<double>(NeutralState::kFault))
 				{
 					code = ErrCode::BUS_LINK_DOWN;
 				}
-				else if (value == static_cast<double>(NeutralState::kUnknown) && ready_.count(name))
-				{
-					code = ErrCode::BUS_TIMEOUT;
-				}
 				buses_[name] = code;
+				continue;
 			}
+			const double category_value = category.value_or(static_cast<double>(BusErrorCategory::kNone));
+			if (!valid_enum(*severity, static_cast<double>(BusFaultSeverity::kFatal)) || !valid_enum(category_value, static_cast<double>(BusErrorCategory::kConfigError)) ||
+				(state && !valid_enum(*state, static_cast<double>(NeutralState::kFault))))
+			{
+				buses_[name] = ErrCode::BUS_FAULT;
+				continue;
+			}
+			buses_[name] = busHealthCode(static_cast<BusFaultSeverity>(*severity), static_cast<BusErrorCategory>(category_value), timed_out);
 		}
 	}
 

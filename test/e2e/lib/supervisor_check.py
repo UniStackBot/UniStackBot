@@ -95,13 +95,16 @@ class Monitor(Robot):
 
         def receive(msg):
             for name, row in zip(msg.joint_names, msg.interface_values):
-                if name == 'udp' and 'bus_state' in row.interface_names:
-                    values.append(row.values[row.interface_names.index('bus_state')])
+                if name == 'loopback':
+                    values.append(dict(zip(row.interface_names, row.values)))
 
         self.node.create_subscription(DynamicJointState, '/dynamic_joint_states', receive, 1)
         self.host('arm_controller')
-        self.wait(lambda: self.ok() and self.buses == {'udp': 0} and len(self.devices) == 6
-                  and values and values[-1] == 2., 'RobotSystem udp/bus_state Enabled, six healthy devices')
+        self.wait(lambda: self.ok() and self.buses == {'loopback': 0} and len(self.devices) == 6
+                  and values and all(values[-1].get(key) == value for key, value in
+                                     {'bus_state': 2., 'bus_health_severity': 0.,
+                                      'bus_stop_latched': 0.}.items()),
+                  'RobotSystem loopback health kOk, Enabled and unlocked, six healthy devices')
 
     def probe(self):
         state = self.node.create_publisher(ControlState, '/probe/state', 1)
@@ -116,8 +119,15 @@ class Monitor(Robot):
         frame.observation_valid = [False, False]
         self.wait(lambda: self.buses == {'probe:bus': 10}, 'all rows invalid fallback')
 
-        def send(value):
-            row = InterfaceValue(interface_names=['bus_state'], values=[value])
+        def send(value, severity=None, category=None):
+            # Deliberately vary the order and allow a health-only row.
+            names, values = [], []
+            for name, entry in [('bus_health_category', category), ('bus_state', value),
+                                ('bus_health_severity', severity)]:
+                if entry is not None:
+                    names.append(name)
+                    values.append(entry)
+            row = InterfaceValue(interface_names=names, values=values)
             bus.publish(DynamicJointState(joint_names=['line'], interface_values=[row]))
 
         send(0.)
@@ -133,6 +143,22 @@ class Monitor(Robot):
         self.wait(lambda: self.buses == {'line': 11} and self.alert.state == 3, 'link down')
         send(2.)
         self.wait(self.ok, 'Enabled')
+        for state_value, severity, category, code, alert_state, evidence in (
+                (4., 0., 0., 0, SystemAlert.STATE_OK, 'device fault without bus fault'),
+                (0., 0., 0., 10, SystemAlert.STATE_DEGRADED, 'healthy bus with post-ready feedback timeout'),
+                (None, 1., 3., 12, SystemAlert.STATE_DEGRADED, 'protocol error on a health-only row'),
+                (2., 1., 4., 13, SystemAlert.STATE_DEGRADED, 'transport error'),
+                (2., 1., 5., 14, SystemAlert.STATE_DEGRADED, 'overrun'),
+                (2., 2., 2., 10, SystemAlert.STATE_DEGRADED, 'bus timeout'),
+                (2., 2., 1., 11, SystemAlert.STATE_FAULT, 'fault link down'),
+                (2., 3., 1., 11, SystemAlert.STATE_FAULT, 'fatal link down'),
+                (2., 2., 4., 15, SystemAlert.STATE_FAULT, 'serious transport fault'),
+                (2., 1.25, 0., 15, SystemAlert.STATE_FAULT, 'invalid severity'),
+                (2., 1., 7., 15, SystemAlert.STATE_FAULT, 'invalid category'),
+                (2., float('nan'), 0., 0, SystemAlert.STATE_OK, 'non-finite severity ignored'),
+                (2., 0., 0., 0, SystemAlert.STATE_OK, 'bus health restored')):
+            send(state_value, severity, category)
+            self.wait(lambda: self.buses == {'line': code} and self.alert.state == alert_state, evidence)
         frame.controller_state = 4
         frame.protection_latched = True
         self.wait(lambda: self.system['probe'] == 8, 'fault outranks protection')
