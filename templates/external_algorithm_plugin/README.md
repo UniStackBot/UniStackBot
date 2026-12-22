@@ -4,7 +4,7 @@
 
 ## 构建并验证
 
-从 UniStackBot 仓库根目录运行。指定已构建的通用工作区 setup 文件，或先按多仓指南加载前缀 1 至 5。核心测试只需要 CMake 和 C++17 编译器。
+从 UniStackBot 仓库根目录运行。指定已构建的通用工作区 setup 文件，或先按多仓指南加载前缀 1 至 5。核心测试只需要 CMake 和 C++17 编译器；插件目标要求以 CMake 契约 6.x 和 ABI v6 构建。
 
 ```bash
 ws=$(mktemp -d /tmp/servo_ws.XXXXXX)

@@ -6,7 +6,7 @@
 
 **UniStackBot** 是一套以机器人模型和统一控制契约为基础、以纯 C++ 实时控制能力为核心、支持多机器人形态、多控制流派及多硬件与仿真后端的机器人统一实时控制框架。
 
-对上提供 **VLA、RL 和传统控制**的统一接入能力；对下提供**工业总线、设备协议与仿真后端**的统一执行能力；通过 **ROS 2** 和 **`ros2_control`** 接入机器人软件生态，同时保留核心控制能力与硬件总线栈独立运行的能力。
+对上提供 **VLA、RL 和传统控制**的统一接入能力；对下提供**工业总线、设备协议与仿真后端**的统一执行能力；通过 **ROS 2** 和 **`ros2_control`** 接入机器人软件生态，核心实时组件、插件准入工具和硬件总线栈支持独立零 ROS 构建运行。整机多控制器编排使用 `ros2_control`，Mock 和 Real 由 `unistackbot_control_node` 托管。
 
 > **核心架构目标**：最关键的架构目标不是开发更多机器人功能，而是建立稳定的核心控制能力，使**机器人形态、控制流派、通信协议和执行后端**的变化，不必不断向核心框架传播。
 
@@ -46,18 +46,18 @@ flowchart TD
 
 ## 六仓工作区
 
-[v0.0.1 契约冻结清单](docs/architecture/contract_freeze_v0.0.1.md) · [发布记录](CHANGELOG.md)
+[v0.0.2 契约冻结清单](docs/architecture/contract_freeze_v0.0.2.md) · [v0.0.1 历史基线](docs/architecture/contract_freeze_v0.0.1.md) · [发布记录](CHANGELOG.md)
 
 | 仓库 | 包数 | 内容 |
 |---|---:|---|
 | [unistackbot_common](https://github.com/UniStackBot/unistackbot_common) | 2 | 实时组件和 ABI v6 契约 |
 | [unistackbot_interfaces](https://github.com/UniStackBot/unistackbot_interfaces) | 1 | ROS 2 消息与服务 |
 | [unistackbot_hardware](https://github.com/UniStackBot/unistackbot_hardware) | 6 | 总线、协议、状态机与三主站 |
-| [unistackbot_robots](https://github.com/UniStackBot/unistackbot_robots) | 2 | 五款机器人描述与 MoveIt 配置 |
+| [unistackbot_robots](https://github.com/UniStackBot/unistackbot_robots) | 1 | 五款机器人描述 |
 | [UniStackBot](https://github.com/UniStackBot/UniStackBot) | 9 | 控制器、内置算法、整机集成、仿真、启动和验收 |
 | [unistackbot_algorithms](https://github.com/UniStackBot/unistackbot_algorithms) | 2 | 运动学与参考求解器，可按需加入 |
 
-[workspace.repos](workspace.repos) 使用公开 HTTPS，维护者配置 GitHub SSH 后可改用 [workspace.ssh.repos](workspace.ssh.repos) 并执行 `vcs import src < workspace.ssh.repos`。两份清单将六仓统一到 `unistackbot_22.04`。完整工作区有 22 个包，核心五仓有 20 个包。主框架目录为 `src/UniStackBot`。已有清单时执行 `vcs import src < workspace.repos && colcon build`，详细步骤见[快速上手](#5-分钟-quickstart)，按仓开发见[多仓指南](docs/guides/multirepo_workspace_guide.md)。
+[workspace.repos](workspace.repos) 使用公开 HTTPS，维护者配置 GitHub SSH 后可改用 [workspace.ssh.repos](workspace.ssh.repos) 并执行 `vcs import src < workspace.ssh.repos`。两份清单将六仓统一到 `unistackbot_22.04`。完整工作区有 21 个包，核心五仓有 19 个包。主框架目录为 `src/UniStackBot`。已有清单时执行 `vcs import src < workspace.repos && colcon build`，详细步骤见[快速上手](#5-分钟-quickstart)，按仓开发见[多仓指南](docs/guides/multirepo_workspace_guide.md)。
 
 ## 环境安装（Ubuntu 22.04 + ROS 2 Humble）
 
@@ -112,7 +112,7 @@ sudo apt install ros-humble-mujoco-ros2-control ros-humble-gz-ros2-control \
 ROS 2 Humble 官方源完整支持 arm64，上述流程原样适用，仅三处差异：
 
 1. **装机变体**：板端推荐 `ros-base`（RViz 放 PC 端调试）；确认厂商镜像 `sources.list` 含 `universe` 组件（`libnlopt-cxx-dev` 在其中）。
-2. **精简依赖与构建**（板端跳过仿真与 MoveIt 包：`colcon build --packages-skip unistackbot_gazebo unistackbot_mujoco unistackbot_moveit_config mos_compat`）：
+2. **精简依赖与构建**（板端跳过仿真包：`colcon build --packages-skip unistackbot_gazebo unistackbot_mujoco`）：
    ```bash
    sudo apt install libnlopt-cxx-dev libeigen3-dev liborocos-kdl-dev \
        ros-humble-rmw-cyclonedds-cpp ros-humble-ros2controlcli \
@@ -125,7 +125,7 @@ ROS 2 Humble 官方源完整支持 arm64，上述流程原样适用，仅三处�
 
 ### 4. 可选组件
 
-- **MoveIt 2**（`unistackbot_moveit_config`）：`sudo apt install ros-humble-moveit`
+- **MoveIt 2**（外部可选组件）：`sudo apt install ros-humble-moveit`
 - **joint_state_publisher_gui**（纯模型拖动可视化）：`sudo apt install ros-humble-joint-state-publisher-gui`
 
 ### 5. DDS：切换 CycloneDDS（全链验证 RMW，勿与 Fast DDS 混跑）
@@ -158,7 +158,7 @@ cat > ~/cyclonedds.xml <<'EOF'
 </CycloneDDS>
 EOF
 
-# ③ 开启 lo 组播标志（重启后会重置，已并入 test/rt_tune_boot.sh）
+# ③ 开启 lo 组播标志（重启后会重置，已并入 test/bench/rt_tune_boot.sh）
 sudo ip link set lo multicast on
 ```
 
@@ -266,7 +266,7 @@ ros2 run unistackbot_demo demo_external_algorithm.py --controller piper_external
 
 ## 包导航
 
-六仓共提供 22 个通用包。下表使用完整包名；硬件和仿真目录分别容纳多个包。
+六仓共提供 21 个通用包，核心五仓为 19 个包。下表使用完整包名；硬件和仿真目录分别容纳多个包。
 
 | 包 | 职责 |
 |---|---|
@@ -278,7 +278,7 @@ ros2 run unistackbot_demo demo_external_algorithm.py --controller piper_external
 | `unistackbot_algorithm_solvers` | IK 与全身求解器参考实现 |
 | `unistackbot_controller` | UnifiedController、零 ROS AlgorithmRuntime、末端反馈广播与插件准入 |
 | `unistackbot_description` | 机型 URDF、网格、MJCF |
-| `unistackbot_bringup` | 启动、机型装配、诊断 |
+| `unistackbot_bringup` | 启动、机型装配、诊断，Mock / Real 使用 `unistackbot_control_node` |
 | `unistackbot_robot_system` | 真机 ros2_control 硬件插件、总线装配 |
 | `unistackbot_bus` | 总线主站接口及工厂 |
 | `unistackbot_protocol` | 帧编解码 |
@@ -289,7 +289,6 @@ ros2 run unistackbot_demo demo_external_algorithm.py --controller piper_external
 | `unistackbot_sim_control` | 运动学后端与仿真服务 |
 | `unistackbot_mujoco` | MuJoCo 集成 |
 | `unistackbot_gazebo` | Gazebo 集成 |
-| `unistackbot_moveit_config` | MoveIt 2 与 JTC 历史试点参考配置 |
 | `unistackbot_demo` | 单次命令、连续弧度流与外部闭环示例 |
 | `unistackbot_tool` | MCAP 录制与数据分析工具 |
 

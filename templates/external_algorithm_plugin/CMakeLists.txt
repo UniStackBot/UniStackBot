@@ -17,7 +17,7 @@ if(CORE_ONLY)
   return()
 endif()
 find_package(yaml-cpp REQUIRED)
-find_package(unistackbot_contract 5 REQUIRED)
+find_package(unistackbot_contract 6 REQUIRED)
 
 add_library(${PROJECT_NAME} SHARED adapter/plugin.cpp)
 target_link_libraries(${PROJECT_NAME} PRIVATE servo_core yaml-cpp

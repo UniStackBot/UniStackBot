@@ -7,25 +7,40 @@
 下面的 Follow 用于 mock 演示。实际产品还需做关节限位与输入范围检查。唯一必须实现的钩子是 onStep。
 
 ```cpp
+#include <algorithm>
+
 #include <unistackbot_contract/algorithm_base.hpp>
+#include <unistackbot_contract/plugin_export.hpp>
+
 using namespace unistackbot_algorithm;
 
-class Follow : public AlgorithmBase {
-  bool onInit(const InitContext &ctx, std::string &) override {
-    capabilities.supports[unsigned(CommandType::kBodyTwist)] = false;
-    capabilities.supports[unsigned(CommandType::kDirectReference)] = false;
-    for (auto mask : ctx.channel_masks)
-      if (mask != kChannelMaskPosition) return false;
-    return true;
-  }
+class Follow : public AlgorithmBase
+{
+public:
+	bool onInit(const InitContext & context, std::string &) override
+	{
+		capabilities.supports[unsigned(CommandType::kBodyTwist)] = false;
+		capabilities.supports[unsigned(CommandType::kDirectReference)] = false;
+		for (const auto mask : context.channel_masks)
+		{
+			if (mask != kChannelMaskPosition)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
 
-  void onStep(const StateView &s, const TargetView &target, CommandWriter &out) override {
-    for (std::size_t i = 0; i < s.size(); ++i) {
-      const double delta = .1 * s.dtS();
-      const double error = target.jointTarget(i) - s.pos(i);
-      out.setPosition(i, s.pos(i) + std::clamp(error, -delta, delta));
-    }
-  }
+	void onStep(const StateView & state, const TargetView & target, CommandWriter & output) override
+	{
+		constexpr double kSpeedLimit = 0.1;
+		for (std::size_t i = 0; i < state.size(); ++i)
+		{
+			const double delta = kSpeedLimit * state.dtS();
+			const double error = target.jointTarget(i) - state.pos(i);
+			output.setPosition(i, state.pos(i) + std::clamp(error, -delta, delta));
+		}
+	}
 };
 UNISTACKBOT_EXPORT_ALGORITHM(Follow, "follow")
 ```
@@ -43,7 +58,7 @@ UNISTACKBOT_EXPORT_ALGORITHM(Follow, "follow")
 ```cmake
 cmake_minimum_required(VERSION 3.18)
 project(follow LANGUAGES CXX)
-find_package(unistackbot_contract 5 CONFIG REQUIRED)
+find_package(unistackbot_contract 6 CONFIG REQUIRED)
 add_library(follow SHARED follow.cpp)
 target_link_libraries(follow PRIVATE unistackbot_contract::unistackbot_contract)
 install(TARGETS follow LIBRARY DESTINATION lib/unistackbot_plugins)
@@ -80,7 +95,7 @@ done
 | 字段 | 含义 |
 |---|---|
 | `AlgorithmCapabilities::rt_safe` | 默认 false。声明 true 前须验证 activate、submit、step 的最坏路径，包括故障和恢复 |
-| `AlgorithmConfig::command_channel_masks` | 与去重后的 command_resources 等长。位置、速度、力矩分别占位 0、1、2，组合值 7 表示三通道 |
+| `AlgorithmConfig::command_channel_masks` | 与去重后的 command_resources 等长。位置、速度、力矩、刚度、阻尼分别占位 0、1、2、4、5，五通道掩码为 `0x37`。位 3 保留，不是关节通道 |
 | `ObservationBinding::interface_name` | 实际接口名，如 position、angular_velocity.x。与 resource 合成完整路径 |
 | `CycleInput::actual_dt_s` | 相邻两次执行起点的单调时钟间隔，首拍或间隔非正时回退到 dt_s |
 | `CycleInput::step_deadline_ns` | 周期起点加预算的绝对单调时间，单位 ns。0 表示无预算 |

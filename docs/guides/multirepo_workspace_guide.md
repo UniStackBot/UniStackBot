@@ -12,7 +12,7 @@
 | 6 | unistackbot_algorithms | algorithm 运动学库和 algorithm_solvers 参考实现 | 1 |
 | 7+ | 团队自建 | [外部插件模板](../../templates/external_algorithm_plugin/README.md) | 编译依赖 1，准入和运行使用 5 |
 
-完整构建含 22 个包。mos_compat 留在原单仓。仓 5 不加载仓 6 时可以完成十项验收。若需要 ee_state_broadcaster，在配置控制器前加载仓 6，或把 FK 提供方放入同一个 colcon 工作区。包组 `unistackbot_fk_providers` 让 colcon 先编译同工作区的提供方。CMake 探测到 FK 目标后自动启用广播器，另加 `-DBUILD_DEBUG_TOOLS=ON` 可构建 fk_tool。更改可选依赖时换用干净前缀，避免旧的插件索引残留。
+完整构建含 21 个包。核心五仓为 19 包，不加载仓 6 也可以完成十项验收。若需要 ee_state_broadcaster，在配置控制器前加载仓 6，或把 FK 提供方放入同一个 colcon 工作区。包组 `unistackbot_fk_providers` 让 colcon 先编译同工作区的提供方。CMake 探测到 FK 目标后自动启用广播器，另加 `-DBUILD_DEBUG_TOOLS=ON` 可构建 fk_tool。更改可选依赖时换用干净前缀，避免旧的插件索引残留。
 
 ## 用 vcstool 组装
 

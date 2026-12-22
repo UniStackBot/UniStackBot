@@ -21,7 +21,7 @@ colcon build --base-paths src --packages-ignore unistackbot_algorithm unistackbo
 source install/setup.bash
 ```
 
-需要 FK 广播器和参考求解器时，在新终端使用独立目录构建完整 22 包。
+需要 FK 广播器和参考求解器时，在新终端使用独立目录构建完整 21 包。
 
 ```bash
 source /opt/ros/humble/setup.bash
