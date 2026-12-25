@@ -96,7 +96,12 @@ def topology(spec, limits, root, runtime, mode, algorithm_mode):
     if not isinstance(plan, dict):
         raise ValueError(f'undefined mode {mode}')
     active = names(plan.get('by_algorithm', {}).get(algorithm_mode, plan.get('active')), 'active', hosts)
-    inactive = [h for h in hosts if h not in active]
+    if 'inactive' in plan:
+        inactive = names(plan['inactive'], f'{mode}.inactive', hosts, empty=True)
+        if set(active).intersection(inactive):
+            raise ValueError(f'{mode}: overlapping active and inactive controllers')
+    else:
+        inactive = [h for h in hosts if h not in active]
     defaults = merge(dict(observations=['position', 'velocity'],
                           estop_policy='hold_position'), spec.get('defaults', {}))
     overrides = mapping(spec.get('resource_overrides', {}), 'resource_overrides')
@@ -114,7 +119,7 @@ def topology(spec, limits, root, runtime, mode, algorithm_mode):
         if host == 'controllers' or not re.fullmatch('[a-zA-Z_][a-zA-Z0-9_]*', host) or host in controllers or host in manager:
             raise ValueError(f'invalid controller name {host}')
         if mapping(config, host).keys() - {'groups', 'observe_sensors', 'dt_s', 'algorithm_config',
-                                           'inline_rt_budget_us'}:
+                                           'inline_rt_budget_us', 'end_frames'}:
             raise ValueError(f'{host}: unknown controller parameter')
         group_names = names(config.get('groups'), host, groups)
         resources = names([n for g in group_names for n in groups[g]], host)
@@ -137,6 +142,8 @@ def topology(spec, limits, root, runtime, mode, algorithm_mode):
         params['dt_s'] = number(config.get('dt_s', 1.0 / runtime['update_rate_hz']), 'dt_s', positive=True)
         if 'inline_rt_budget_us' in config:
             params['inline_rt_budget_us'] = config['inline_rt_budget_us']
+        if 'end_frames' in config:
+            params['end_frames'] = names(config['end_frames'], f'{host}.end_frames')
         controllers[host] = {'ros__parameters': params}
         manager[host] = {'type': 'unistackbot_controller/UnifiedController'}
     return controllers, owned, active, inactive

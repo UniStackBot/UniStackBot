@@ -799,3 +799,40 @@ parts:
         hw.write_text('schema: unistackbot.hardware/2\nbuses: {}\nbuses: {}')
         with self.assertRaisesRegex(ValueError, 'duplicate'):
             load_robot(self.share, robot='piper', hardware_profile=str(hw))
+
+    def test_wbc_model_and_end_frames(self):
+        out = self.root / 'wbc_out'
+        out.mkdir()
+        wbc_profile = self.root / 'wbc_profile.yaml'
+        wbc_profile.write_text(yaml.safe_dump(dict(
+            schema='unistackbot.algorithm_profile/1',
+            algorithm='unistackbot_wbc_plugins/wbc_arm',
+            needs_model=True,
+            limits_injection='none',
+            params=dict(default_max_velocity=2.0),
+        )))
+        chassis_profile = self.root / 'chassis_profile.yaml'
+        chassis_profile.write_text(yaml.safe_dump(dict(
+            schema='unistackbot.algorithm_profile/1',
+            algorithm='unistackbot_chassis_plugins/swerve_chassis',
+            limits_injection='none',
+            params={},
+        )))
+        site = self.site(algorithms=dict(
+            upper_body_controller=dict(algorithm='unistackbot_wbc_plugins/wbc_arm', needs_model=True),
+        ))
+        cfg = load_robot(
+            self.share, robot='r1_pro', mode='wheeled_manipulator',
+            algorithm_profile='internal', overlay=site, output_dir=str(out))
+        self.assertEqual(cfg.active, ['upper_body_controller', 'chassis_controller'])
+        self.assertEqual(cfg.inactive, ['whole_body_controller'])
+        upper = cfg.controllers['upper_body_controller']['ros__parameters']
+        self.assertEqual(upper['end_frames'], ['left_arm_link7', 'right_arm_link7'])
+        self.assertEqual(upper['model_path'], str((out / 'model.urdf').resolve()))
+        cfg.write_parameters(out)
+        self.assertTrue((out / 'model.urdf').is_file())
+        self.assertIn('<robot', (out / 'model.urdf').read_text())
+        bad_site = self.site(algorithms=dict(upper_body_controller=dict(needs_model='yes')))
+        with self.assertRaisesRegex(ValueError, 'needs_model'):
+            load_robot(self.share, robot='r1_pro', mode='wheeled_manipulator', overlay=bad_site)
+        del wbc_profile, chassis_profile

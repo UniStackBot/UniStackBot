@@ -34,6 +34,10 @@ class RobotConfig:
 
     def write_parameters(self, directory):
         directory = Path(directory)
+        if self.urdf_xml and any(
+                'model_path' in cfg.get('ros__parameters', {})
+                for cfg in self.controllers.values() if isinstance(cfg, dict)):
+            (directory / 'model.urdf').write_text(self.urdf_xml)
         for host, config in self.private_configs.items():
             (directory / f'{host}.yaml').write_text(yaml.safe_dump(config))
         path = directory / 'controllers.yaml'
@@ -361,6 +365,11 @@ def load_robot(share, *, robot='', config='', backend='', mode='', algorithm_mod
             private[host] = private_yaml(profile, joints)
             params = controllers[host]['ros__parameters']
             params.update(algorithm=profile['algorithm'], private_config_path=str(out / f'{host}.yaml'))
+            if 'needs_model' in profile:
+                if type(profile['needs_model']) is not bool:
+                    raise ValueError(f'{host}: needs_model must be boolean')
+                if profile['needs_model']:
+                    params['model_path'] = str(out / 'model.urdf')
     manager = mapping(mapping(controllers.get('controller_manager'), 'controller_manager')
                       .get('ros__parameters'), 'controller_manager.ros__parameters')
     if 'update_rate_hz' in runtime:
