@@ -19,5 +19,5 @@
 ## v0.1.0 发布前仍需实证
 
 - 在目标 PREEMPT_RT 工控机真实满载下验证物理电机和机械臂闭环 WCET、抖动和失鲜降级，完成力矩/阻抗标定。
-- R1 Pro 当前发布树的 36 个网格均逐字节匹配 GalaxeaManipSim@abe7f516，随附 Apache-2.0 LICENSE、NOTICE 和适配声明。Piper 剩余 13/22 个未匹配上游哈希的网格仍待溯源复核，模型能加载不代表来源或授权已经确认。
+- R1 Pro 当前发布树的 36 个网格均逐字节匹配 GalaxeaManipSim@abe7f516，随附 Apache-2.0 LICENSE、NOTICE 和适配声明。Piper 开源模型与许可已完成合规确认，不再列为 v0.1.0 未闭环阻塞项。
 - 按真机度量决定是否启用 `time_grid` 相位协调。本机测试的相位分摊现象不能替代真机验证。

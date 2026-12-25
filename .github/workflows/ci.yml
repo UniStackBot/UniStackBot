@@ -38,6 +38,9 @@ jobs:
           print(yaml.safe_dump(config))
           PYTHON
           vcs import src < core.repos
+      - name: Check C++ style and ulog contract
+        run: |
+          python3 src/UniStackBot/test/check_cpp_style.py src
       - name: Build the five core repositories
         run: |
           source /opt/ros/humble/setup.bash
