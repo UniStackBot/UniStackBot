@@ -615,7 +615,7 @@ void checkPolicyAndRate(double hz, Names policies, bool valid, const std::string
 	assert(host.on_deactivate(state) == CallbackReturn::SUCCESS);
 	host.release_interfaces();
 }
-void checkLegacyClaims(std::vector<rclcpp::Parameter> extra = {})
+void checkLegacyClaims(std::vector<rclcpp::Parameter> extra = {}, bool expect_ok = false)
 {
 	unistackbot_controller::UnifiedController host;
 	rclcpp::NodeOptions options;
@@ -624,16 +624,19 @@ void checkLegacyClaims(std::vector<rclcpp::Parameter> extra = {})
 		{rclcpp::Parameter("algorithm", "host_probe"), rclcpp::Parameter("private_config_path", "probe"), rclcpp::Parameter("command_resources", Names{"axis_a", "axis_b"}),
 		rclcpp::Parameter("observation_bindings.resource", Names{"axis_a"}), rclcpp::Parameter("observation_bindings.kind", Names{"position"}),
 		rclcpp::Parameter("observation_bindings.unit", Names{"rad"})});
-	if (!extra.empty())
+	for (const auto & parameter : extra)
 	{
-		for (const auto & parameter : extra)
-		{
-			options.append_parameter_override(parameter.get_name(), parameter.get_parameter_value());
-		}
+		options.append_parameter_override(parameter.get_name(), parameter.get_parameter_value());
+	}
+	if (!extra.empty() && !expect_ok)
+	{
 		assert(host.init("invalid_worker", "", options) == return_type::ERROR);
 		return;
 	}
 	assert(host.init("legacy_claim_probe", "", options) == return_type::OK);
+	const auto wakeup = host.get_node()->get_parameter("async_worker_wakeup").as_string();
+	assert(wakeup == (extra.empty() ? "polling" : extra.front().as_string()));
+	assert(!host.get_node()->set_parameters_atomically({rclcpp::Parameter("async_worker_wakeup", "invalid")}).successful);
 	assert((host.command_interface_configuration().names == Names{"axis_a/position", "axis_b/position"}));
 	const auto states = host.state_interface_configuration().names;
 	assert(std::count(states.begin(), states.end(), "axis_a/feedback_valid") == 1);
@@ -645,6 +648,9 @@ int main(int argc, char ** argv)
 	checkLegacyClaims();
 	using P = rclcpp::Parameter;
 	using CPUs = std::vector<int64_t>;
+	checkLegacyClaims({P("async_worker_wakeup", "event")}, true);
+	checkLegacyClaims({P("async_worker_wakeup", "polling")}, true);
+	checkLegacyClaims({P("async_worker_wakeup", "invalid")});
 	checkLegacyClaims({P("worker.cpu", 3), P("worker.excluded_cpus", CPUs{3})});
 	checkLegacyClaims({P("worker.policy", "other"), P("worker.priority", 1)});
 	checkLegacyClaims({P("worker.policy", "fifo"), P("worker.priority", 100)});

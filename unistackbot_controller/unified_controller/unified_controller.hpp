@@ -137,6 +137,7 @@ private:
 	std::vector<std::string> ee_frames_;
 	std::string worker_name_;
 	RuntimeCapacityConfig capacity_;
+	rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr wakeup_parameter_guard_;
 	std::atomic<bool> output_stale_latched_{false};
 	std::atomic<std::uint64_t> last_output_ns_{0};
 	std::uint64_t effective_ttl_ns_ = 0;

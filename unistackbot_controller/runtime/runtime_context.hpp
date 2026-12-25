@@ -4,6 +4,7 @@
 // async_worker exchanges borrowed frames through common SPSC slots.
 // inline_rt runs the same cycle synchronously, with exclusive caller ownership.
 // Lifecycle calls are serialized by the owner. A failed drain retains the plugin.
+#include "rt_signal/rt_signal.hpp"
 #include "runtime/slot_arena.hpp"
 #include "unistackbot_algorithm/control/algorithm.hpp"
 #include "unistackbot_algorithm/control/contract_version.hpp"
@@ -86,6 +87,7 @@ public:
 	void rtPublishObservation()
 	{
 		obs_ch_.publishSlot();
+		notifyWorker();
 	}
 	// Returned spans are borrowed until the next inline call or deactivation.
 	[[nodiscard]] bool rtStepInline(
@@ -110,7 +112,10 @@ public:
 	void requestWatchdogStop(std::uint64_t id)
 	{
 		std::uint64_t empty = 0;
-		host_stop_tx_.compare_exchange_strong(empty, id);
+		if (host_stop_tx_.compare_exchange_strong(empty, id))
+		{
+			notifyWorker();
+		}
 	}
 	void setHostStopTransaction(std::uint64_t tx_id); // 停止快路径，每拍优先消费
 	[[nodiscard]] bool submitFireAndForget(const unistackbot_algorithm::AlgorithmCommand & cmd);
@@ -159,6 +164,13 @@ public:
 private:
 	std::uint64_t enqueue(const unistackbot_algorithm::AlgorithmCommand & cmd, std::uint64_t recovery_generation, bool with_receipt);
 	void workerMain();
+	void notifyWorker() noexcept
+	{
+		if (!inline_mode_ && event_wakeup_)
+		{
+			wakeup_.notify();
+		}
+	}
 	bool stepCycle(const unistackbot_algorithm::ObservationView &, OutputSlot &, std::uint64_t start_ns);
 
 	// Closing and claiming the gate are mutually ordered by a single atomic.
@@ -190,6 +202,8 @@ private:
 	double dt_s_ = 0.002;
 	// worker 线程与生命周期
 	std::thread worker_;
+	unistackbot_common::RtSignal wakeup_;
+	bool event_wakeup_ = false;
 	std::string worker_name_;
 	unistackbot_common::rt_tune::ThreadSpec worker_thread_;
 	std::atomic<bool> running_{false};

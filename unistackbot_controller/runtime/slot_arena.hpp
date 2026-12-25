@@ -16,9 +16,16 @@ enum class ExecutionMode : std::uint8_t
 	kInlineRt = 1
 };
 
+enum class WorkerWakeupMode : std::uint8_t
+{
+	kEventDriven = 0,
+	kPeriodicPolling = 1,
+};
+
 struct RuntimeCapacityConfig
 {
 	ExecutionMode execution_mode = ExecutionMode::kAsyncWorker;
+	WorkerWakeupMode worker_wakeup = WorkerWakeupMode::kPeriodicPolling;
 	std::uint64_t inline_rt_budget_ns = 0;
 	std::size_t resource_capacity = 0;
 	std::size_t observation_capacity = 0;

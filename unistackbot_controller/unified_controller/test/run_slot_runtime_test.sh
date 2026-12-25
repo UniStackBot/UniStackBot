@@ -24,6 +24,8 @@ for mode in plain tsan asan; do
     flags+=(-fsanitize=address,undefined -fno-sanitize-recover=all)
   fi
   export TSAN_OPTIONS=halt_on_error=1 ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1
+  g++ "${flags[@]}" "$common/rt_signal/test_rt_signal.cpp" -o signal
+  "${runner[@]}" ./signal
   g++ "${flags[@]}" "$common/sp_ring/test_slot_exchange.cpp" -o slots
   "${runner[@]}" ./slots
   g++ "${flags[@]}" -c "$controller/runtime/runtime_context.cpp" -o runtime.o

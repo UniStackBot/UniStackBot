@@ -20,6 +20,7 @@ using unistackbot_algorithm::ObservationView;
 AlgorithmRuntime::~AlgorithmRuntime()
 {
 	running_.store(false);
+	wakeup_.notify();
 	if (worker_.joinable())
 	{
 		worker_.join();
@@ -111,6 +112,7 @@ try
 		worker_thread_.name = worker_name_.c_str();
 	}
 	inline_mode_ = capacity.execution_mode == ExecutionMode::kInlineRt;
+	event_wakeup_ = capacity.worker_wakeup == WorkerWakeupMode::kEventDriven;
 	budget_ns_ = capacity.inline_rt_budget_ns;
 	previous_ns_ = stop_generation_ = 0;
 	host_stop_tx_.store(0);
@@ -180,6 +182,7 @@ bool AlgorithmRuntime::activate(const ObservationView & anchor, std::string & wh
 	}
 	else
 	{
+		wakeup_.reset();
 		obs_ch_.publishSlot();
 		worker_ = std::thread(
 			[this]()
@@ -200,6 +203,7 @@ bool AlgorithmRuntime::deactivate(const DeactivateRequest & request, std::string
 	}
 	// 停 worker 循环 (有界): worker 退出旗置位后 join 才零等待
 	running_.store(false, std::memory_order_release);
+	wakeup_.notify();
 	inline_gate_.fetch_or(closed, std::memory_order_acq_rel);
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::nanoseconds(request.phase_deadline_ns);
 	while (!worker_exited_.load(std::memory_order_acquire) || (inline_gate_.load() & busy))
@@ -254,6 +258,7 @@ bool AlgorithmRuntime::rtTakeOutput(CycleOutput & dst, std::uint64_t * stop_gene
 void AlgorithmRuntime::setHostStopTransaction(std::uint64_t tx_id)
 {
 	host_stop_tx_.store(tx_id, std::memory_order_release);
+	notifyWorker();
 }
 
 std::uint64_t AlgorithmRuntime::submitAsync(const AlgorithmCommand & cmd, std::uint64_t recovery_generation)
@@ -300,6 +305,10 @@ std::uint64_t AlgorithmRuntime::enqueue(const AlgorithmCommand & cmd, std::uint6
 	entry.ticket = ticket;
 	entry.recovery_generation = recovery_generation;
 	commands_.commitWrite();
+	if (with_receipt)
+	{
+		notifyWorker();
+	}
 	return with_receipt ? ticket : 1;
 }
 
@@ -364,6 +373,7 @@ void AlgorithmRuntime::workerMain()
 {
 	unistackbot_common::rt_tune::apply(worker_thread_);
 	ObservationView observation{};
+	const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(dt_s_));
 	while (running_.load(std::memory_order_acquire))
 	{
 		const auto start = Clock::now();
@@ -371,11 +381,24 @@ void AlgorithmRuntime::workerMain()
 		{
 			observation = latest->meta;
 		}
-		if (stepCycle(observation, out_ch_.writeSlot(), nanos(start)))
+		// Timestamp after taking the SPSC slot: a producer can publish during the handoff.
+		if (stepCycle(observation, out_ch_.writeSlot(), nanos(Clock::now())))
 		{
 			out_ch_.publishSlot();
 		}
-		std::this_thread::sleep_until(start + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(dt_s_)));
+		if (!running_.load(std::memory_order_acquire))
+		{
+			break;
+		}
+		const auto deadline = start + period;
+		if (event_wakeup_)
+		{
+			(void)wakeup_.waitUntilNs(nanos(deadline));
+		}
+		else
+		{
+			std::this_thread::sleep_until(deadline);
+		}
 	}
 	worker_exited_.store(true, std::memory_order_release);
 }

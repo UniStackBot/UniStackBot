@@ -44,6 +44,10 @@ public:
 	}
 	Admission submit(const AlgorithmCommand & cmd, const ObservationView &) override
 	{
+		if (cmd.type == CommandType::kStop)
+		{
+			return {AdmissionKind::kAccepted, AdmissionReason::kNone, 0, false};
+		}
 		assert(cmd.direct_refs.count == 1 && cmd.direct_refs[0].value == 123.);
 		assert(cmd.values.count == 60);
 		for (std::size_t i = 0; i < cmd.values.count; ++i)
@@ -121,6 +125,83 @@ private:
 	Uuid id_{};
 };
 
+static void checkWakeup(AlgorithmConfig config, RuntimeCapacityConfig capacity, WorkerWakeupMode mode)
+{
+	Probe probe;
+	probe.inspect = false;
+	AlgorithmRuntime runtime;
+	std::string why;
+	config.dt_s = .05;
+	capacity.worker_wakeup = mode;
+	assert(runtime.configureDirect(std::make_unique<StressPlugin>(probe).release(), config, why, capacity));
+	auto & anchor = runtime.observationSlot();
+	anchor.meta.fields = {anchor.fields.data(), anchor.fields.size()};
+	assert(runtime.activate(anchor.meta, why));
+	using Clock = std::chrono::steady_clock;
+	const auto waitFor = [&](auto predicate, Clock::time_point deadline)
+	{
+		for (;;)
+		{
+			assert(Clock::now() < deadline);
+			CycleOutput output{};
+			std::uint64_t generation = 0;
+			if (runtime.rtTakeOutput(output, &generation) && predicate(output, generation))
+			{
+				return;
+			}
+			std::this_thread::sleep_for(100us);
+		}
+	};
+	waitFor(
+		[](const auto &, auto)
+		{
+			return true;
+		},
+		Clock::now() + 200ms);
+	std::this_thread::sleep_for(2ms);
+	auto & slot = runtime.observationSlot();
+	slot.meta.snapshot_id = 1;
+	std::fill(slot.fields.begin(), slot.fields.end(), ObservationField{});
+	for (auto & field : slot.fields)
+	{
+		field.value = 1;
+	}
+	slot.meta.fields = {slot.fields.data(), slot.fields.size()};
+	const auto latency_margin = mode == WorkerWakeupMode::kEventDriven ? 15ms : 200ms;
+	auto begin = Clock::now();
+	runtime.rtPublishObservation();
+	waitFor(
+		[](const auto & output, auto)
+		{
+			return output.used_snapshot_id == 1;
+		},
+		begin + latency_margin);
+	std::this_thread::sleep_for(2ms);
+	begin = Clock::now();
+	runtime.setHostStopTransaction(42);
+	waitFor(
+		[](const auto &, auto generation)
+		{
+			return generation == 42;
+		},
+		begin + latency_margin);
+	std::this_thread::sleep_for(2ms);
+	begin = Clock::now();
+	runtime.requestWatchdogStop(43);
+	waitFor(
+		[](const auto &, auto generation)
+		{
+			return generation == 43;
+		},
+		begin + latency_margin);
+	std::this_thread::sleep_for(2ms);
+	DeactivateRequest stop{};
+	stop.phase_deadline_ns = 200000000;
+	begin = Clock::now();
+	assert(runtime.deactivate(stop, why));
+	assert(Clock::now() - begin < latency_margin);
+}
+
 int main()
 {
 	Probe probe;
@@ -147,6 +228,7 @@ int main()
 	cfg.observation_bindings = {bindings, 181};
 	cfg.dt_s = .0001;
 	RuntimeCapacityConfig cap;
+	assert(cap.worker_wakeup == WorkerWakeupMode::kPeriodicPolling);
 	cpu_set_t allowed{};
 	assert(!sched_getaffinity(0, sizeof(allowed), &allowed));
 	if (CPU_COUNT(&allowed) > 1)
@@ -163,6 +245,9 @@ int main()
 	cap.max_plan_results_per_cycle = 2;
 	cap.max_events_per_cycle = 3;
 	cap.command_queue_depth = 4;
+	checkWakeup(cfg, cap, WorkerWakeupMode::kEventDriven);
+	checkWakeup(cfg, cap, WorkerWakeupMode::kPeriodicPolling);
+	std::puts("PASS observation, host stop, watchdog and shutdown in event and polling modes");
 	std::string why;
 	cap.safety_resource_guard = 180;
 	assert(!runtime.configureDirect(std::make_unique<StressPlugin>(probe).release(), cfg, why, cap));

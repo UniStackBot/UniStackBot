@@ -164,6 +164,40 @@ controller_interface::CallbackReturn UnifiedController::on_init()
 		std::string mode;
 		std::string policy;
 		get_str("execution_mode", mode, "async_worker");
+		std::string wakeup;
+		if (node->has_parameter("async_worker_wakeup"))
+		{
+			wakeup = node->get_parameter("async_worker_wakeup").as_string();
+		}
+		else
+		{
+			rcl_interfaces::msg::ParameterDescriptor descriptor;
+			descriptor.read_only = true;
+			wakeup = node->declare_parameter<std::string>("async_worker_wakeup", "polling", descriptor);
+		}
+		if (wakeup != "event" && wakeup != "polling")
+		{
+			ULOG_ERROR("async_worker_wakeup must be 'event' or 'polling'");
+			return controller_interface::CallbackReturn::ERROR;
+		}
+		capacity_.worker_wakeup = wakeup == "event" ? WorkerWakeupMode::kEventDriven : WorkerWakeupMode::kPeriodicPolling;
+		// Humble can auto-declare YAML overrides without a read-only descriptor.
+		wakeup_parameter_guard_ = node->add_on_set_parameters_callback(
+			[](const std::vector<rclcpp::Parameter> & parameters)
+			{
+				rcl_interfaces::msg::SetParametersResult result;
+				result.successful = std::none_of(
+					parameters.begin(), parameters.end(),
+					[](const auto & parameter)
+					{
+						return parameter.get_name() == "async_worker_wakeup";
+					});
+				if (!result.successful)
+				{
+					result.reason = "async_worker_wakeup is read-only";
+				}
+				return result;
+			});
 		get_str("inline_rt_overrun_policy", policy, "latch_hold");
 		dt_s_ = get_double("dt_s", 0.002);
 		const double period_us = dt_s_ * 1e6;
