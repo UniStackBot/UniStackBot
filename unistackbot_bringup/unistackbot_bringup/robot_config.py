@@ -41,12 +41,13 @@ class RobotConfig:
         return path
 
 
-EXECUTION_FIELDS = ('execution_mode', 'async_output_timeout_ms', 'inline_rt_budget_us',
+EXECUTION_FIELDS = ('execution_mode', 'async_worker_wakeup', 'async_output_timeout_ms', 'inline_rt_budget_us',
                     'inline_rt_max_consecutive_overruns', 'inline_rt_overrun_policy')
 
 
 def validate_execution(params):
     for key, choices in [('execution_mode', ('async_worker', 'inline_rt')),
+                         ('async_worker_wakeup', ('polling', 'event')),
                          ('inline_rt_overrun_policy', ('latch_hold', 'warn_only'))]:
         if key in params and params[key] not in choices:
             raise ValueError(f'{key} must be one of {choices}')
@@ -114,6 +115,8 @@ def _compile_threading(runtime, buses, controllers, active, hosts, cli_mode):
     reserved = {c: 'CM' for c in _cores(cm)}
     priorities = []
     for name, (params, _) in buses.items():
+        if params.get('execution_mode') == 'external_driven':
+            continue
         cpu = params.get('cpu_affinity', 2)
         if cpu >= 0:
             if reserved.get(cpu) == 'CM':
@@ -145,6 +148,11 @@ def _compile_threading(runtime, buses, controllers, active, hosts, cli_mode):
             flight['thread'] = deepcopy(dump)
         patch = dict(mapping(overrides.get(host, {}), host))
         mode = patch.pop('execution_mode', params.get('execution_mode', 'async_worker'))
+        if 'async_worker_wakeup' in patch:
+            params['async_worker_wakeup'] = patch.pop('async_worker_wakeup')
+        validate_execution(params)
+        if (cli_mode or mode) == 'inline_rt' and 'async_worker_wakeup' in params:
+            raise ValueError(f'{host}: async_worker_wakeup is only valid for async_worker')
         if mode not in ('async_worker', 'inline_rt'):
             raise ValueError(f'{host}: invalid threading execution_mode')
         if host in overrides or cli_mode:
@@ -423,12 +431,17 @@ def load_robot(share, *, robot='', config='', backend='', mode='', algorithm_mod
     # Only the selected active hosts share the current controller manager cycle.
     inline = [controllers[h]['ros__parameters'] for h in active
               if controllers[h]['ros__parameters'].get('execution_mode') == 'inline_rt']
-    if inline:
+    direct = {bus: params.get('io_budget_us', 100) for bus, (params, _) in buses.items()
+              if backend == 'real' and params.get('execution_mode') == 'external_driven'}
+    if inline or direct:
         rate = manager.get('update_rate', controllers.get('/**', {}).get('ros__parameters', {}).get('update_rate'))
         if type(rate) is not int or rate <= 0:
-            raise ValueError('inline_rt requires a positive integer controller_manager update_rate')
+            raise ValueError('inline_rt and external_driven require a positive integer controller_manager update_rate')
         period_us = 1e6 / rate
-        total = 0
+        for bus, budget in direct.items():
+            if budget > period_us:
+                raise ValueError(f'{bus}: io_budget_us exceeds the CM cycle period')
+        total = sum(direct.values())
         for params in inline:
             dt = params.get('dt_s', 0.002)
             if type(dt) not in (float, int) or not 2 <= dt * 1e6 < (2**63 - 1) // 1000:
@@ -438,7 +451,7 @@ def load_robot(share, *, robot='', config='', backend='', mode='', algorithm_mod
                 raise ValueError('inline_rt_budget_us exceeds the cycle period')
             total += budget
         if total > 0.5 * period_us + 1e-6:
-            raise ValueError(f'inline_rt hosts share one serial CM cycle: {total} us total. '
+            raise ValueError(f'inline_rt hosts and external_driven buses share one serial CM cycle: {total} us total. '
                              f'Split budgets to <= 50% ({period_us / 2:g} us) or use async_worker')
     return RobotConfig(name, backend, model, controllers, active, inactive, supervisor,
                        supervisor_params, sources.files, private, xml, limits)

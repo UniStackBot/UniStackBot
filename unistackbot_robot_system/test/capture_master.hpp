@@ -30,6 +30,21 @@ public:
 	void stop() override
 	{
 	}
+	[[nodiscard]] bool syncRead(std::vector<NodeSnapshot> & snapshots) override
+	{
+		++sync_reads;
+		if (takeState(snapshots))
+		{
+			bus_state = unistackbot_statemachine::NeutralState::kEnabled;
+			return true;
+		}
+		return false;
+	}
+	void syncWrite(const NodeCommand * commands, std::size_t count) override
+	{
+		last_cmd_.assign(commands, commands + count);
+		++sync_writes;
+	}
 	void publishCommand(const NodeCommand * cmds, std::size_t n) override
 	{
 		last_cmd_.assign(cmds, cmds + n);
@@ -150,6 +165,8 @@ public:
 	std::vector<std::uint8_t> disabled;
 	std::size_t node_count_ = 0;
 	std::size_t publish_count_ = 0;
+	std::size_t sync_reads = 0;
+	std::size_t sync_writes = 0;
 	std::vector<NodeCommand> last_cmd_;
 
 private:

@@ -217,6 +217,45 @@ class RobotConfigTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, key):
                 self.external()
 
+    def test_worker_wakeup_overlay(self):
+        path = self.root / 'site.yaml'
+        path.write_text('runtime: {async_worker_wakeup: event, threading: {by_controller: {piper_controller: {async_worker_wakeup: polling}}}}')
+        cfg = self.external(overlay=str(path))
+        self.assertEqual(cfg.controllers['piper_controller']['ros__parameters']['async_worker_wakeup'], 'polling')
+        self.assertEqual(cfg.controllers['piper_external_controller']['ros__parameters']['async_worker_wakeup'], 'event')
+        with self.assertRaisesRegex(ValueError, 'async_worker_wakeup'):
+            self.external(overlay=str(path), execution_mode='inline_rt')
+
+    def test_external_driven_budget_and_topology(self):
+        path = self.root / 'site.yaml'
+        site = dict(hardware=dict(buses={
+            'left_can': dict(execution_mode='external_driven', scheduling=None,
+                             io_budget_us=100, max_rx_frames_per_cycle=32),
+            'right_can': dict(execution_mode='external_driven', scheduling=None),
+        }), runtime=dict(inline_rt_budget_us=400))
+        def load():
+            path.write_text(yaml.safe_dump(site))
+            return load_robot(self.share, robot='xarm7_dual', backend='real', mode='split',
+                              execution_mode='inline_rt', overlay=str(path))
+        def parameters(config):
+            return config.controllers['controller_manager']['ros__parameters']
+        site['runtime']['threading'] = dict(cm=dict(cpu=2))
+        cfg = load()
+        self.assertEqual(parameters(cfg)['cm_thread']['cpu'], 2)
+        self.assertIn('external_driven', cfg.urdf_xml)
+        site['runtime']['inline_rt_budget_us'] = 401
+        with self.assertRaisesRegex(ValueError, '50%'):
+            load()
+        site['runtime']['inline_rt_budget_us'] = 350
+        left = site['hardware']['buses']['left_can']
+        left['timing_mode'] = 'phase_lock'
+        with self.assertRaisesRegex(ValueError, 'detached timing'):
+            load()
+        del left['timing_mode']
+        left['scheduling'] = dict(cpu_affinity=4)
+        with self.assertRaisesRegex(ValueError, 'excludes scheduling'):
+            load()
+
     def test_inline_budget(self):
         self.external(execution_mode='inline_rt')  # inactive sibling excluded
         runtime = self.spec['runtime']

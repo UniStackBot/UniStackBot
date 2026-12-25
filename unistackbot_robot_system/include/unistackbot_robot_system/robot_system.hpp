@@ -21,6 +21,7 @@
 #include "time_codec/stamp_codec.hpp"
 #include "unistackbot_bus/master_base.hpp"
 
+#include <atomic>
 #include <memory>
 #include <string>
 #include <vector>
@@ -84,6 +85,14 @@ private:
 	double bus_stop_latched_{0.0};
 	double wait_ready_s_{0.0}; // >0: on_activate 等总线 state() 离开 kUnknown + 发使能意图; 0=不等
 	std::vector<unistackbot_protocol::NodeCommand> cmd_tx_;
+	std::vector<unistackbot_protocol::NodeCommand> stop_tx_;
+	std::atomic<unsigned> external_io_state_{0};
+	bool external_driven_ = false;
+	bool activation_snapshot_pending_ = false;
+	std::uint64_t io_budget_ns_ = 0;
+	std::uint64_t last_read_ns_ = 0;
+	std::uint64_t io_overruns_ = 0;
+	std::uint64_t io_max_ns_ = 0;
 	std::vector<double> cmd_pos_;
 	std::vector<double> cmd_vel_;
 	std::vector<double> cmd_eff_;

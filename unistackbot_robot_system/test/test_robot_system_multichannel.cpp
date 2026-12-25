@@ -69,6 +69,42 @@ void reject(const hardware_interface::HardwareInfo & info)
 	assert(!g_cap); // refused before master creation
 }
 
+void checkExternalDriven()
+{
+	auto info = mixedRobot();
+	info.hardware_parameters["execution_mode"] = "external_driven";
+	info.hardware_parameters["io_budget_us"] = "1";
+	info.hardware_parameters.erase("thread_priority");
+	info.hardware_parameters.erase("cpu_affinity");
+	RobotSystem robot;
+	assert(robot.on_init(info) == CallbackReturn::SUCCESS);
+	g_cap->bus_state = unistackbot_statemachine::NeutralState::kUnknown;
+	const rclcpp_lifecycle::State state;
+	const rclcpp::Time now(0);
+	const auto period = rclcpp::Duration::from_seconds(.002);
+	assert(robot.on_configure(state) == CallbackReturn::SUCCESS);
+	assert(robot.read(now, period) == return_type::OK && g_cap->sync_reads == 0);
+	assert(robot.on_activate(state) == CallbackReturn::SUCCESS);
+	assert(g_cap->sync_reads == 1 && g_cap->sync_writes == 1 && !g_cap->enabled.empty());
+	auto outputs = robot.export_command_interfaces();
+	assert(robot.read(now, period) == return_type::OK);
+	assert(outputs.front().get_value() == .40); // Activation feedback can seed the first CM cycle.
+	assert(robot.write(now, period) == return_type::OK);
+	assert(g_cap->sync_writes == 2 && g_cap->publish_count_ == 0);
+	assert(robot.on_deactivate(state) == CallbackReturn::SUCCESS);
+	assert(g_cap->sync_writes == 3 && g_cap->disabled.size() == g_cap->enabled.size());
+	for (const auto & command : g_cap->last_cmd_)
+	{
+		assert(command.mode == NM::kStop);
+	}
+	assert(robot.write(now, period) == return_type::OK && g_cap->sync_writes == 3);
+
+	info.hardware_parameters["bus"] = "serial";
+	RobotSystem serial;
+	assert(serial.on_init(info) == CallbackReturn::ERROR);
+	std::cout << "PASS external-driven activation, read/write and bounded deactivate flush\n";
+}
+
 void checkGains()
 {
 	auto info = mixedRobot();
@@ -673,6 +709,7 @@ int main()
 	assert(registerMaster("capture_udp", &makeCapture));
 	assert(registerBusConfigurator("capture_udp", &configureUdpBoard));
 	checkChannels();
+	checkExternalDriven();
 	checkGains();
 	checkBusState();
 	checkSensors();

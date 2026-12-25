@@ -468,6 +468,12 @@ hardware_interface::CallbackReturn RobotSystem::on_init(const hardware_interface
 		ULOG_ERROR("robot_system: createMaster('%s') 失败 (未注册的总线名)", bus.c_str());
 		return hardware_interface::CallbackReturn::ERROR;
 	}
+	external_driven_ = cfg.execution_mode == unistackbot_bus::MasterExecutionMode::kExternalDriven;
+	io_budget_ns_ = cfg.io_budget_ns;
+	if (external_driven_)
+	{
+		stop_tx_.assign(n, {});
+	}
 	if (!master_->start(cfg))
 	{
 		ULOG_ERROR("robot_system: 总线 '%s' start 拒绝 (endpoint=%s, %zu 节点)", bus.c_str(), cfg.endpoint.c_str(), n);
@@ -536,8 +542,53 @@ hardware_interface::CallbackReturn RobotSystem::on_configure(const rclcpp_lifecy
 	return hardware_interface::CallbackReturn::SUCCESS;
 }
 
+namespace
+{
+constexpr unsigned kExternalIoOpen = 1;
+constexpr unsigned kExternalIoInFlight = 2;
+static_assert(std::atomic<unsigned>::is_always_lock_free);
+
+std::uint64_t monotonicNs()
+{
+	return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+// CM never waits for lifecycle I/O. Deactivate closes admission, then drains the one in-flight call.
+class ExternalIoScope
+{
+public:
+	explicit ExternalIoScope(std::atomic<unsigned> * state) : state_(state)
+	{
+		if (state_)
+		{
+			unsigned expected = kExternalIoOpen;
+			admitted_ = state_->compare_exchange_strong(expected, kExternalIoOpen | kExternalIoInFlight, std::memory_order_acquire, std::memory_order_relaxed);
+		}
+	}
+
+	~ExternalIoScope()
+	{
+		if (state_ && admitted_)
+		{
+			state_->fetch_and(~kExternalIoInFlight, std::memory_order_release);
+		}
+	}
+
+	[[nodiscard]] bool admitted() const
+	{
+		return admitted_;
+	}
+
+private:
+	std::atomic<unsigned> * state_;
+	bool admitted_ = true;
+};
+} // namespace
+
 hardware_interface::CallbackReturn RobotSystem::on_activate(const rclcpp_lifecycle::State &)
 {
+	activation_snapshot_pending_ = false;
+	last_read_ns_ = io_max_ns_ = io_overruns_ = 0;
 	// 激活 = 走总线接口 (2026-11-02 用户纠偏): 等就绪用 state() (总线状态机持有 kNeverSeen
 	// → 首帧语义, 不自写探测循环), 使能走 enable() 意图 (协议语义住安全机)。
 	// wait_ready_s > 0 时: 等 state() 离开 kUnknown (首帧已喂状态机) → 逐节点发使能意图。
@@ -548,11 +599,16 @@ hardware_interface::CallbackReturn RobotSystem::on_activate(const rclcpp_lifecyc
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(wait_ready_s_);
 		while (std::chrono::steady_clock::now() < deadline)
 		{
+			if (external_driven_)
+			{
+				master_->syncWrite(stop_tx_);
+				activation_snapshot_pending_ = master_->syncRead(snap_) || activation_snapshot_pending_;
+			}
 			if (master_->state() != unistackbot_statemachine::NeutralState::kUnknown)
 			{
 				break;
 			}
-			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			std::this_thread::sleep_for(std::chrono::milliseconds(external_driven_ ? 2 : 5));
 		}
 		if (master_->state() == unistackbot_statemachine::NeutralState::kUnknown)
 		{
@@ -564,14 +620,28 @@ hardware_interface::CallbackReturn RobotSystem::on_activate(const rclcpp_lifecyc
 			master_->enable(id); // 意图请求: 安全机守卫 (READY 才受), 泵下一拍发协议使能帧
 		}
 		ULOG_INFO("robot_system: 总线就绪, %zu 节点使能意图已发, 激活", joint_names_.size());
-		return hardware_interface::CallbackReturn::SUCCESS;
 	}
-	ULOG_INFO("robot_system: 激活");
+	else
+	{
+		ULOG_INFO("robot_system: 激活");
+	}
+	if (external_driven_)
+	{
+		external_io_state_.store(kExternalIoOpen, std::memory_order_release);
+	}
 	return hardware_interface::CallbackReturn::SUCCESS;
 }
 
 hardware_interface::CallbackReturn RobotSystem::on_deactivate(const rclcpp_lifecycle::State &)
 {
+	if (external_driven_)
+	{
+		external_io_state_.fetch_and(~kExternalIoOpen, std::memory_order_acq_rel);
+		while ((external_io_state_.load(std::memory_order_acquire) & kExternalIoInFlight) != 0)
+		{
+			std::this_thread::sleep_for(std::chrono::microseconds(50));
+		}
+	}
 	if (gain_errors_)
 	{
 		ULOG_ERROR("rejected %llu invalid gain commands", static_cast<unsigned long long>(gain_errors_));
@@ -603,6 +673,13 @@ hardware_interface::CallbackReturn RobotSystem::on_deactivate(const rclcpp_lifec
 		for (const auto id : node_ids_)
 		{
 			master_->disable(id);
+		}
+		if (external_driven_)
+		{
+			master_->syncWrite(stop_tx_);
+			ULOG_INFO(
+				"bus_io_stats bus=%s mode=external_driven io_budget_us=%.1f io_max_us=%.1f io_overruns=%llu", bus_name_.c_str(), io_budget_ns_ / 1e3, io_max_ns_ / 1e3,
+				static_cast<unsigned long long>(io_overruns_));
 		}
 	}
 	ULOG_INFO("robot_system: 去激活 (%zu 节点断使能意图已发)", joint_names_.size());
@@ -721,6 +798,20 @@ std::vector<hardware_interface::CommandInterface> RobotSystem::export_command_in
 
 hardware_interface::return_type RobotSystem::read(const rclcpp::Time &, const rclcpp::Duration &)
 {
+	ExternalIoScope external_io(external_driven_ ? &external_io_state_ : nullptr);
+	if (!external_io.admitted())
+	{
+		return hardware_interface::return_type::OK;
+	}
+	bool external_snapshot = false;
+	if (external_driven_)
+	{
+		const auto start = monotonicNs();
+		external_snapshot = master_->syncRead(snap_);
+		last_read_ns_ = monotonicNs() - start;
+		external_snapshot = external_snapshot || activation_snapshot_pending_;
+		activation_snapshot_pending_ = false;
+	}
 	// The master may change state even when no new joint snapshot arrives.
 	const std::uint64_t now = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
 	if (export_bus_state_ && master_)
@@ -771,7 +862,7 @@ hardware_interface::return_type RobotSystem::read(const rclcpp::Time &, const rc
 			gpio_valid_[index] = 1.0;
 		}
 	}
-	if (master_ && master_->takeState(snap_))
+	if (master_ && (external_driven_ ? external_snapshot : master_->takeState(snap_)))
 	{
 		for (std::size_t i = 0; i < joint_names_.size() && i < snap_.size(); ++i)
 		{
@@ -843,6 +934,11 @@ hardware_interface::return_type RobotSystem::read(const rclcpp::Time &, const rc
 
 hardware_interface::return_type RobotSystem::write(const rclcpp::Time &, const rclcpp::Duration &)
 {
+	ExternalIoScope external_io(external_driven_ ? &external_io_state_ : nullptr);
+	if (!external_io.admitted())
+	{
+		return hardware_interface::return_type::OK;
+	}
 	if (!master_)
 	{
 		return hardware_interface::return_type::ERROR;
@@ -891,7 +987,23 @@ hardware_interface::return_type RobotSystem::write(const rclcpp::Time &, const r
 			cmd.kd = default_kd_[i];
 		}
 	}
-	master_->publishCommand(cmd_tx_);
+	if (external_driven_)
+	{
+		const auto start = monotonicNs();
+		master_->syncWrite(cmd_tx_);
+		const auto cycle_io_ns = last_read_ns_ + (monotonicNs() - start);
+		io_max_ns_ = std::max(io_max_ns_, cycle_io_ns);
+		if (io_budget_ns_ != 0 && cycle_io_ns > io_budget_ns_)
+		{
+			++io_overruns_;
+			ULOG_WARN_THROTTLE_MS(1000, "bus=%s external_driven I/O budget exceeded: %.1f us > %.1f us", bus_name_.c_str(), cycle_io_ns / 1e3, io_budget_ns_ / 1e3);
+		}
+		last_read_ns_ = 0;
+	}
+	else
+	{
+		master_->publishCommand(cmd_tx_);
+	}
 	if (!gpios_.empty())
 	{
 		for (std::size_t index = 0; index < gpios_.size(); ++index)

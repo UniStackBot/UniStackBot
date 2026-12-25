@@ -53,7 +53,8 @@ def nonnegative(value, field):
 
 def bus_parameters(name, bus):
     fields(bus, UDP_FIELDS | {'backend', 'endpoint', 'protocol', 'statemachine', 'rate_hz',
-                              'wait_ready_s', 'baudrate', 'stale_cycles', 'timing_mode', 'command_timeout_s', 'export_bus_state', 'scheduling'}, name)
+                              'wait_ready_s', 'baudrate', 'stale_cycles', 'timing_mode', 'command_timeout_s', 'export_bus_state', 'scheduling',
+                              'execution_mode', 'io_budget_us', 'max_rx_frames_per_cycle'}, name)
     backend = string(bus.get('backend'), 'backend', ('serial', 'udp', 'canfd'))
     if backend != 'udp' and UDP_FIELDS.intersection(bus):
         raise ValueError(f'{name}: UDP-only parameters')
@@ -89,7 +90,25 @@ def bus_parameters(name, bus):
         if not isinstance(words, list) or len(words) != 4:
             raise ValueError('board_ctrl_words requires four bytes')
         params['board_ctrl_words'] = ','.join(f'0x{integer(w, "board_ctrl_words", 0, 255):02x}' for w in words)
-    scheduling = fields(bus.get('scheduling', {}), {'thread_priority', 'cpu_affinity'}, 'scheduling')
+    raw_scheduling = bus.get('scheduling')
+    scheduling = {} if raw_scheduling is None else fields(raw_scheduling, {'thread_priority', 'cpu_affinity'}, 'scheduling')
+    execution = string(bus.get('execution_mode', 'threaded'), 'execution_mode',
+                       ('threaded', 'external_driven'))
+    if 'execution_mode' in bus:
+        params['execution_mode'] = execution
+    if execution == 'external_driven':
+        if backend == 'serial':
+            raise ValueError(f'{name}: serial does not support external_driven')
+        if scheduling:
+            raise ValueError(f'{name}: external_driven excludes scheduling')
+        if params.get('timing_mode', 'detached') != 'detached':
+            raise ValueError(f'{name}: external_driven requires detached timing')
+    if 'io_budget_us' in bus:
+        if execution != 'external_driven':
+            raise ValueError(f'{name}: io_budget_us requires external_driven')
+        params['io_budget_us'] = integer(bus['io_budget_us'], 'io_budget_us', 1, (2**64 - 1) // 1000)
+    if 'max_rx_frames_per_cycle' in bus:
+        params['max_rx_frames_per_cycle'] = integer(bus['max_rx_frames_per_cycle'], 'max_rx_frames_per_cycle', 1, 2**32 - 1)
     for key, value in scheduling.items():
         params[key] = integer(value, key, -2**31, 2**31-1)
     return params
