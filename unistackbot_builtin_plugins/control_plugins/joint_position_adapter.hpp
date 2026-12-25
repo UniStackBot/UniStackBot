@@ -7,7 +7,7 @@
  *
  * 承载: 命名关节目标 / 实测锚定 / 限位 / 停止与保持。通用资源与单位不写死
  * body_joint 或单轴 (torso_multidof_design.md): 命令资源表与单位全部来自配置,
- * 单位词表 rad|metre (逐关节); 本次首用 MOS 升降 1 轴, 三自由度联合算法不在本批。
+ * 单位词表 rad|metre (逐关节); 最初用于单轴升降, 三自由度联合算法不在本批。
  *
  * 五方法映射:
  *   configure  = 私有配置 yaml (private_config_path) 装载: 逐关节单位/限位/速度上限
@@ -19,7 +19,7 @@
  *                speed_rate 原 setPlanningJoint 语义: 非有限或 ≤0 = kInputInvalid,
  *                否则 limit_scale=min(1,rate) 折算速度上限, 变更时以当前 OTG 状态
  *                重锚保连续);
- *                kLinearServo → 仅单轴+metre 装配 (能力声明), MOS setBody 兼容:
+ *                kLinearServo → 仅单轴+metre 装配 (能力声明), 兼容绝对高度命令:
  *                values[0]=绝对高度, 越界钳位不拒 (原 [-0.3,0.5) 语义), rate 钳
  *                [0,1], **rate=0 = 零速保持 (原调用语义, 不除零不统一误拒)**;
  *                kStop → 制动至静止 (回执 echo 绑定发起事务号, 含轮询间隙兜底);
@@ -327,7 +327,7 @@ public:
 		break;
 		case CommandType::kLinearServo:
 		{
-			// MOS setBody 兼容: 仅单轴 + metre 装配; values[0] = 绝对高度
+			// 兼容绝对高度命令: 仅单轴 + metre 装配; values[0] = 绝对高度
 			if (!impl_->linear_ok_)
 			{
 				a.reason = AdmissionReason::kUnsupportedCmd;
@@ -606,7 +606,7 @@ public:
 private:
 	static constexpr double kMinDtS = 0.001;      // 1kHz 上限拍频
 	static constexpr double kMaxDtS = 0.02;       // 50Hz 下限拍频
-	static constexpr double kLinearMaxEps = 1e-5; // MOS setBody 半开上界 (0.5 → 0.49999)
+	static constexpr double kLinearMaxEps = 1e-5; // 绝对高度半开上界 (0.5 → 0.49999)
 	static constexpr double kArriveEps = 1e-6;    // 到达/静止判定 (单位随装配)
 	static constexpr double kRefChangeEps = 1e-9; // 参考变化判定 (量化以下 = 同帧)
 

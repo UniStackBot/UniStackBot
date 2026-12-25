@@ -452,6 +452,11 @@ class Probe
 	// Keep the second motion distinct even if the first reached its endpoint before Stop.
 	void reverseTarget()
 	{
+		if (motion.type == CommandType::kBodyTwist)
+		{
+			motion.twist[0] = -motion.twist[0];
+			return;
+		}
 		for (std::size_t j = 0; j < f.targets.size(); ++j)
 		{
 			f.targets[j] = 2 * f.anchor[j] - f.targets[j];
@@ -482,7 +487,15 @@ class Probe
 		const auto before = last;
 		bool moved = false;
 		// Interrupt short direct moves before they reach the requested position.
-		const int ticks = motion.type == CommandType::kDirectReference ? 2 : 10;
+		int ticks = 10;
+		if (motion.type == CommandType::kDirectReference)
+		{
+			ticks = 2;
+		}
+		else if (motion.type == CommandType::kBodyTwist)
+		{
+			ticks = 50;
+		}
 		for (int i = 0; i < ticks; ++i)
 		{
 			tick();
@@ -531,12 +544,17 @@ public:
 			motion.type = CommandType::kDirectReference;
 			motion.direct_refs = {f.direct.data(), f.direct.size()};
 		}
-		else
+		else if (supports(CommandType::kJointServo))
 		{
-			require(supports(CommandType::kJointServo), "need DirectReference or JointServo for motion probe");
 			motion.type = CommandType::kJointServo;
 			motion.joint_targets = f.cfg.command_resources;
 			motion.values = {f.targets.data(), f.targets.size()};
+		}
+		else
+		{
+			require(supports(CommandType::kBodyTwist), "need DirectReference, JointServo or BodyTwist for motion probe");
+			motion.type = CommandType::kBodyTwist;
+			motion.twist[0] = 0.1;
 		}
 	}
 

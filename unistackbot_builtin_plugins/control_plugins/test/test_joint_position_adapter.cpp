@@ -1,7 +1,7 @@
 // D3-B 腰插件离线五方法测试: 直连 JointPositionAdapter (无宿主/无 ROS/无总线)。
 // 链路: 非零实测锚定 → 命名关节目标 (限位/越权拒) → OTG 参考收敛 → 停止回执
 // (echo 绑定发起事务号, 已停换号不再 echo) → Resume 清闩不重放 → 观测失效受控停
-// → deactivate 预算 (超时保留所有权)。MOS setBody 兼容: 绝对高度 + rate 语义
+// → deactivate 预算 (超时保留所有权)。绝对高度兼容: 绝对高度 + rate 语义
 // (rate=0 = 零速保持, 不除零不误拒)。首用腰 1 轴 (metre); 资源/单位不写死。
 #include "../joint_position_adapter.hpp"
 
@@ -62,7 +62,7 @@ int g_fail = 0;
 
 using namespace unistackbot_algorithm;
 
-constexpr const char * kJoint = "body_joint"; // MOS 升降内部名; 适配器按配置资源表消费
+constexpr const char * kJoint = "body_joint"; // 单轴升降资源名; 适配器按配置资源表消费
 constexpr double kMin = -0.3;
 constexpr double kMax = 0.5;
 constexpr double kVMax = 0.1;    // m/s (URDF max_velocity)
@@ -422,7 +422,7 @@ void testServoTargetAndLimits()
 
 void testLinearServoCompat()
 {
-	std::fprintf(stdout, "== MOS setBody 兼容: 绝对高度 + rate 语义 ==\n");
+	std::fprintf(stdout, "== 绝对高度兼容: 绝对高度 + rate 语义 ==\n");
 	const std::string yaml = writeConfigYaml("/tmp/d3b_joint_position_cfg.yaml");
 	JointPositionAdapter alg;
 	CHECK(alg.configure(makeConfig(yaml.c_str())).code == Status::kOk);

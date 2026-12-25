@@ -104,7 +104,7 @@ hardware_interface::CallbackReturn SimControlHardware::on_init(const hardware_in
 	cmd_position_.assign(joint_count, 0.0);
 	state_position_.assign(joint_count, 0.0);
 	// initial_value 子参数 (gz 冻结修法同款): position state/command 声明初值 →
-	// 起锚即安全姿态 (mos 模型零位手穿底盘, 零位锚定触发碰撞保护链——2026-11-05 实测)
+	// 起锚即安全姿态 (旧模型的零位存在机械干涉, 零位锚定触发碰撞保护链——2026-11-05 实测)
 	for (std::size_t i = 0; i < joint_count && i < info_.joints.size(); ++i)
 	{
 		// Humble InterfaceInfo 初值是一等字段 (非 parameters map)

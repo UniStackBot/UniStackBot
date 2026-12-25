@@ -4,7 +4,7 @@
 
 ## 1. 不变目标
 
-robot_control是由原UniStackBot工作树导入的新控制仓，路径为src/mos_sources/robot_control，内部包前缀robot_control_*；原 MOS 各仓继续存在并维护数学实现和参数；SDK 的 C++/Python/ROS 和 mos_sdk_msgs 身份保持。支持多形态、命名资源、选择部位和多关节 torso；用户只维护一份部署选择。
+robot_control是由原UniStackBot工作树导入的新控制仓，路径为迁移准备目录的 robot_control 子目录，内部包前缀robot_control_*；原有配套仓库继续存在并维护数学实现和参数；SDK 的 C++/Python/ROS 和 外部 SDK 消息包 身份保持。支持多形态、命名资源、选择部位和多关节 torso；用户只维护一份部署选择。
 
 ## 2. 唯一管理关系
 
@@ -22,7 +22,7 @@ CM/RM 唯一管理控制器与硬件生命周期、接口认领与释放、控�
 | 算法接口 | 一个 ControlAlgorithm 五方法入口；插件/内核不自建执行线程；单 worker 串行调用 |
 | 原ArmController | advanceOneCycle 外部推进；同版真实快照；规划/WBC/碰撞/重力/制动复用原实现 |
 | 原SDK | 业务目标直达后端，不以远程 HAL 接口继续运行旧整机循环 |
-| ROS接口归属 | 内部仅 robot_control_interface；外部 mos_sdk_msgs 原身份保留；无 robot_control_interfaces 重复包 |
+| ROS接口归属 | 内部仅 robot_control_interface；外部 外部 SDK 消息包 原身份保留；无 robot_control_interfaces 重复包 |
 | 内部通信 | Command Topic点流＋SubmitCommand短Service＋Receipt查询＋State；外部原三个Action投影到同一任务，不另起内部规划执行器 |
 | 生命周期 | CM委派；激活/停用实时路径只做有界提交；非RT准备与回收；未锚定不运动 |
 | 拥有权 | 普通控制由 CM 认领；同关节多通道归同一控制器；单物理连接单拥有者 |
@@ -48,13 +48,13 @@ CM/RM 唯一管理控制器与硬件生命周期、接口认领与释放、控�
 
 | 仓 | 稳定分支 | 固定源码基点 |
 |---|---|---|
-| mos_sdk | SDK_V2 | c54fc1190d31de12efd4d692eb1068e4b8283b63 |
-| mos_hal2.0 | release/1.0 | 1ed512abbd8215051b552aa8d1269541038989f7 |
+| 外部 SDK | SDK_V2 | c54fc1190d31de12efd4d692eb1068e4b8283b63 |
+| 外部驱动层 | release/1.0 | 1ed512abbd8215051b552aa8d1269541038989f7 |
 | arm_controller | zcl/plan-status-feedback | a24622848f325c426c30ed1c99db2a9129f4515d |
 | gripper_controller | main | 8f336cde4da12f64f106acd790b4ce70fc2b1b15 |
 | chassis_controller | feature/liyang | f4c29ed3555b785b594fbf7218635d31696c227c |
 
-原 /home/work/project/git_project/mos 只读对照；先按总计划RC-00R从src/UniStackBot导入已有mos_sources/robot_control并统一前缀，随后修改只在新仓和相邻原维护仓的唯一unistackbot分支，保留现有提交及dirty。remote_hal 配套版本另按实际部署绑定，不拿当前 main 的不完整VRData冒充SDK配套版本。
+原有配套工作区 只读对照；先按总计划RC-00R从src/UniStackBot导入迁移准备目录中的 robot_control并统一前缀，随后修改只在新仓和相邻原维护仓的唯一unistackbot分支，保留现有提交及dirty。remote_hal 配套版本另按实际部署绑定，不拿当前 main 的不完整VRData冒充SDK配套版本。
 
 ## 6. 一次实现一个终态
 

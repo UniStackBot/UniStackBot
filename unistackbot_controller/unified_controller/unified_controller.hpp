@@ -5,7 +5,7 @@
  * UnifiedController —— 通用 ros2_control 控制器。
  * 控制器与机型和算法解耦。
  * 加载哪个 ControlAlgorithm 插件、认领哪些资源, 全部由参数与 URDF 声明;
- * MOS 装配 arms_host/torso_host 两实例 (14 臂轴 / 1 腰轴), 同一宿主类型同一基类。
+ * 早期双域装配 arms_host/torso_host 两实例 (14 臂轴 / 1 腰轴), 同一宿主类型同一基类。
  *
  * 参数映射见 docs/architecture/interfaces/external_ros_api.md。
  *   参数键 = B launch 交付格式 (d3_b_debug.launch.py build_host_params 同源):
